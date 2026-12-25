@@ -1,5 +1,6 @@
 """Deploy, Confirm and the result."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
