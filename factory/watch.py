@@ -37,6 +37,25 @@ class Watch:
         if message.remember:
             self._state.set(*message.remember)
 
+    async def refusal(self, sha: str) -> str | None:
+        """Why this version can't go out right now, read fresh. None when it can."""
+        production = await self._health()
+        if sha.startswith(production):
+            return "Production already runs this version."
+        shas = [commit.sha for commit in await self._github.master_commits()]
+        if sha not in shas:
+            return "This version is not one of master's latest."
+        for newer in shas[: shas.index(sha)][:MAX_CHECKED]:
+            if verdict(await self._github.checks(newer)).state == "green":
+                return "A newer tested version is ready. Use its Deploy button."
+        if verdict(await self._github.checks(sha)).state != "green":
+            return "This version's tests no longer pass, or are running again."
+        reason = needs_pc(await self._github.changed_files(production, sha))
+        return f"It must be deployed from the PC, because {reason}." if reason else None
+
+    async def production_runs(self, sha: str) -> bool:
+        return sha.startswith(await self._health())
+
     async def _verdicts(
         self, commits: list[Commit], production: str
     ) -> list[tuple[Commit, Verdict]]:
