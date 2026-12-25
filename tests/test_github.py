@@ -63,7 +63,9 @@ async def test_files_are_unknown_when_master_is_not_ahead(status):
     assert await github({"status": status, "files": []}).changed_files(M, A) is None
 
 
-@pytest.mark.parametrize("reply", [500, 403, 404, "timeout", "not json", {"message": "no"}, [], [1]])
+@pytest.mark.parametrize(
+    "reply", [500, 403, 404, "timeout", "not json", {"message": "no"}, [], [1]]
+)
 async def test_trouble_is_unavailable_and_repeats_nothing(reply):
     with pytest.raises(Unavailable) as error:
         await github(reply).master_commits()
