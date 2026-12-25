@@ -1,0 +1,92 @@
+"""Reads MAYOS's public repository. Uses no token and never retries: the next poll does."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+TIMEOUT_SECONDS = 15
+# GitHub cuts a comparison's file list here, so a full list can't be trusted.
+MAX_FILES = 300
+
+
+class Unavailable(Exception):
+    """No usable answer. Never contains the answer's text."""
+
+
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    title: str
+
+
+@dataclass(frozen=True)
+class Check:
+    id: int
+    name: str
+    status: str
+    conclusion: str | None
+
+
+async def get_json(client: httpx.AsyncClient, url: str, who: str) -> Any:
+    try:
+        response = await client.get(url, timeout=TIMEOUT_SECONDS)
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError):
+        raise Unavailable(f"{who} gave no usable answer.") from None
+
+
+class GitHub:
+    def __init__(self, client: httpx.AsyncClient, repo: str) -> None:
+        self._client = client
+        self._base = f"https://api.github.com/repos/{repo}"
+
+    async def _get(self, path: str) -> Any:
+        return await get_json(self._client, f"{self._base}/{path}", "GitHub")
+
+    async def master_commits(self) -> list[Commit]:
+        """Newest first. Follows first parents, so a merged branch's own commits are left out."""
+        data = await self._get("commits?sha=master&per_page=50")
+        try:
+            by_sha = {c["sha"]: c for c in data}
+            commits = []
+            sha = data[0]["sha"]
+            while sha in by_sha:
+                item = by_sha.pop(sha)
+                commits.append(Commit(sha, item["commit"]["message"].split("\n")[0]))
+                sha = item["parents"][0]["sha"] if item["parents"] else None
+            return commits
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise Unavailable("GitHub's list of commits was unclear.") from None
+
+    async def checks(self, sha: str) -> list[Check]:
+        data = await self._get(f"commits/{sha}/check-runs?per_page=100")
+        try:
+            runs = [
+                Check(r["id"], r["name"], r["status"], r["conclusion"]) for r in data["check_runs"]
+            ]
+            complete = data["total_count"] == len(runs)
+        except (KeyError, TypeError):
+            complete = False
+        if not complete:
+            raise Unavailable("GitHub's list of checks was incomplete.")
+        return runs
+
+    async def changed_files(self, base: str, head: str) -> list[str] | None:
+        """Every path touched, old names included. None when it can't be known."""
+        data = await self._get(f"compare/{base}...{head}")
+        try:
+            files = data["files"]
+            if data["status"] != "ahead" or len(files) >= MAX_FILES:
+                return None
+            names = []
+            for file in files:
+                names.append(file["filename"])
+                if "previous_filename" in file:
+                    names.append(file["previous_filename"])
+            return names
+        except (KeyError, TypeError):
+            raise Unavailable("GitHub's comparison was unclear.") from None
