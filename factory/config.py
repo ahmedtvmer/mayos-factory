@@ -1,0 +1,64 @@
+"""Settings, read once from the environment and checked before the bot starts."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+MIN_POLL_SECONDS = 300
+
+
+class ConfigError(ValueError):
+    """A setting is missing or can't be used. Never contains the value."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    discord_token: str = field(repr=False)
+    owner_id: int
+    factory_channel_id: int
+    deploys_channel_id: int
+    queue_root: Path
+    state_path: Path
+    repo: str
+    health_url: str
+    poll_seconds: int
+
+
+def _required(env: Mapping[str, str], name: str) -> str:
+    value = env.get(name, "").strip()
+    if not value:
+        raise ConfigError(f"{name} is not set.")
+    return value
+
+
+def _discord_id(env: Mapping[str, str], name: str) -> int:
+    value = _required(env, name)
+    if not value.isdecimal() or int(value) == 0:
+        raise ConfigError(f"{name} must be a Discord id: digits only.")
+    return int(value)
+
+
+def _poll_seconds(env: Mapping[str, str]) -> int:
+    value = env.get("FACTORY_POLL_SECONDS", "").strip() or str(MIN_POLL_SECONDS)
+    if not value.isdecimal() or int(value) < MIN_POLL_SECONDS:
+        raise ConfigError(f"FACTORY_POLL_SECONDS must be {MIN_POLL_SECONDS} or more.")
+    return int(value)
+
+
+def load_settings(env: Mapping[str, str]) -> Settings:
+    def optional(name: str, default: str) -> str:
+        return env.get(name, "").strip() or default
+
+    return Settings(
+        discord_token=_required(env, "DISCORD_BOT_TOKEN"),
+        owner_id=_discord_id(env, "FACTORY_OWNER_DISCORD_ID"),
+        factory_channel_id=_discord_id(env, "FACTORY_CHANNEL_ID"),
+        deploys_channel_id=_discord_id(env, "DEPLOYS_CHANNEL_ID"),
+        queue_root=Path(optional("FACTORY_QUEUE_ROOT", "/queue")),
+        state_path=Path(optional("FACTORY_STATE_PATH", "/data/factory.db")),
+        repo=optional("FACTORY_REPO", "ahmedtvmer/MAYOS"),
+        health_url=optional("FACTORY_HEALTH_URL", "https://api.mayos.online/healthz"),
+        poll_seconds=_poll_seconds(env),
+    )
