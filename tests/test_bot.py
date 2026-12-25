@@ -1,0 +1,191 @@
+"""What reaches Discord, and whose taps count. Nothing here connects to Discord."""
+
+import asyncio
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+from factory.bot import FactoryBot, forever
+from factory.config import load_settings
+from factory.deploys import Reply
+from factory.messages import Message
+
+OWNER, FACTORY, DEPLOYS = 1, 2, 3
+SHA = "b" * 40
+
+
+class FakeSource:
+    """Stands in for Watch and Deploys."""
+
+    def __init__(self):
+        self.waiting: list[Message] = []
+        self.posted: list[Message] = []
+        self.calls: list[tuple[str, str]] = []
+
+    async def poll(self):
+        return list(self.waiting)
+
+    tick = poll
+
+    def said(self, message):
+        self.waiting.remove(message)
+        self.posted.append(message)
+
+    async def ask(self, sha):
+        self.calls.append(("ask", sha))
+        return Reply("Sure?", "confirm")
+
+    async def confirm(self, sha):
+        self.calls.append(("confirm", sha))
+        return Reply("Started")
+
+    def cancel(self, sha):
+        self.calls.append(("cancel", sha))
+        return Reply("Cancelled")
+
+
+class FakeChannel:
+    def __init__(self):
+        self.sent = []
+        self.broken = False
+
+    async def send(self, text, **options):
+        if self.broken:
+            raise RuntimeError("Discord is down")
+        self.sent.append((text, options))
+
+
+class Press:
+    """A tap on a button."""
+
+    def __init__(self, custom_id, user=OWNER, channel=DEPLOYS):
+        self.user = SimpleNamespace(id=user)
+        self.channel_id = channel
+        self.data = {"custom_id": custom_id}
+        self.deferred = False
+        self.response = SimpleNamespace(defer=self._defer)
+        self.followup = FakeChannel()
+
+    async def _defer(self, **_):
+        self.deferred = True
+
+
+def labels(options):
+    return [(b.label, b.custom_id) for b in options["view"].children] if "view" in options else []
+
+
+@pytest.fixture
+def world(monkeypatch):
+    settings = load_settings(
+        {
+            "DISCORD_BOT_TOKEN": "t",
+            "FACTORY_OWNER_DISCORD_ID": str(OWNER),
+            "FACTORY_CHANNEL_ID": str(FACTORY),
+            "DEPLOYS_CHANNEL_ID": str(DEPLOYS),
+        }
+    )
+    watch, deploys = FakeSource(), FakeSource()
+    bot = FactoryBot(settings, watch, deploys)
+    channels = {FACTORY: FakeChannel(), DEPLOYS: FakeChannel()}
+    monkeypatch.setattr(bot, "get_partial_messageable", channels.__getitem__)
+    return SimpleNamespace(bot=bot, watch=watch, deploys=deploys, channels=channels)
+
+
+async def test_messages_go_to_their_channel_with_their_button(world):
+    world.watch.waiting = [Message("factory", "Broken"), Message("deploys", "Ready", SHA)]
+    await world.bot.poll()
+    [(text, options)] = world.channels[FACTORY].sent
+    assert text == "Broken" and labels(options) == []
+    [(text, options)] = world.channels[DEPLOYS].sent
+    assert text == "Ready" and labels(options) == [("Deploy", f"deploy:{SHA}")]
+    assert world.watch.waiting == []
+
+
+async def test_deploy_results_are_posted(world):
+    world.deploys.waiting = [Message("deploys", "Done")]
+    await world.bot.tick()
+    assert world.channels[DEPLOYS].sent[0][0] == "Done" and world.deploys.waiting == []
+
+
+async def test_a_message_discord_refused_is_kept(world):
+    world.watch.waiting = [Message("factory", "Broken")]
+    world.channels[FACTORY].broken = True
+    with pytest.raises(RuntimeError):
+        await world.bot.poll()
+    assert world.watch.waiting and not world.watch.posted
+
+
+async def test_long_text_is_cut_to_what_discord_takes(world):
+    world.watch.waiting = [Message("factory", "x" * 3000)]
+    await world.bot.poll()
+    assert len(world.channels[FACTORY].sent[0][0]) == 2000
+
+
+async def test_messages_never_ping(world):
+    world.watch.waiting = [Message("factory", "@everyone")]
+    await world.bot.poll()
+    press = Press(f"deploy:{SHA}")
+    await world.bot.on_interaction(press)
+    for _, options in [*world.channels[FACTORY].sent, *press.followup.sent]:
+        allowed = options["allowed_mentions"]
+        assert not (allowed.everyone or allowed.users or allowed.roles)
+
+
+@pytest.mark.parametrize(
+    ("button", "call", "answer", "buttons"),
+    [
+        ("deploy", "ask", "Sure?", [("Confirm", f"confirm:{SHA}"), ("Cancel", f"cancel:{SHA}")]),
+        ("confirm", "confirm", "Started", []),
+        ("cancel", "cancel", "Cancelled", []),
+    ],
+)
+async def test_each_button_reaches_its_action(world, button, call, answer, buttons):
+    press = Press(f"{button}:{SHA}")
+    await world.bot.on_interaction(press)
+    assert press.deferred and world.deploys.calls == [(call, SHA)]
+    [(text, options)] = press.followup.sent
+    assert text == answer and labels(options) == buttons
+
+
+@pytest.mark.parametrize("where", [{"user": 99}, {"channel": FACTORY}, {"channel": 99}])
+async def test_a_stranger_or_another_channel_is_ignored(world, caplog, where):
+    press = Press(f"confirm:{SHA}", **where)
+    with caplog.at_level(logging.INFO):
+        await world.bot.on_interaction(press)
+    assert not press.deferred and press.followup.sent == [] and world.deploys.calls == []
+    assert "Ignored" in caplog.text and SHA not in caplog.text and "99" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "custom_id",
+    ["", "deploy", "deploy:abc", f"destroy:{SHA}", f"deploy:{SHA}\n", f"x deploy:{SHA}"],
+)
+async def test_unknown_or_broken_button_does_nothing(world, custom_id):
+    press = Press(custom_id)
+    await world.bot.on_interaction(press)
+    assert not press.deferred and world.deploys.calls == []
+
+
+async def test_a_press_without_data_does_nothing(world):
+    press = Press("")
+    press.data = None
+    await world.bot.on_interaction(press)
+    assert not press.deferred
+
+
+async def test_a_failing_round_does_not_stop_the_loop(caplog):
+    rounds = 0
+    done = asyncio.Event()
+
+    async def step():
+        nonlocal rounds
+        rounds += 1
+        if rounds == 1:
+            raise RuntimeError("secret detail")
+        done.set()
+
+    loop = asyncio.create_task(forever(step, 0))
+    await asyncio.wait_for(done.wait(), 5)
+    loop.cancel()
+    assert "RuntimeError" in caplog.text and "secret detail" not in caplog.text
