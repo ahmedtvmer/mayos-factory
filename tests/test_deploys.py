@@ -84,7 +84,6 @@ async def test_second_confirm_changes_nothing(world):
 
 
 async def test_two_confirms_at_once_write_one_request(world):
-    import asyncio
 
     await world.deploys.ask(OLD)
     await asyncio.gather(world.deploys.confirm(OLD), world.deploys.confirm(OLD))
