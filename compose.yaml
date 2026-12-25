@@ -1,0 +1,27 @@
+name: factory
+
+services:
+  bot:
+    build: .
+    # The server's own factory user, so its files keep the right owner.
+    user: "${FACTORY_UID:?set it in .env}:${FACTORY_GID:?set it in .env}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs: ["/tmp"]
+    environment:
+      DISCORD_BOT_TOKEN: "${DISCORD_BOT_TOKEN:?set it in .env}"
+      FACTORY_OWNER_DISCORD_ID: "${FACTORY_OWNER_DISCORD_ID:?set it in .env}"
+      FACTORY_CHANNEL_ID: "${FACTORY_CHANNEL_ID:?set it in .env}"
+      DEPLOYS_CHANNEL_ID: "${DEPLOYS_CHANNEL_ID:?set it in .env}"
+    volumes:
+      - /opt/factory/data:/data
+      - /opt/mayos/deploy-queue/requests:/queue/requests
+      - /opt/mayos/deploy-queue/results:/queue/results:ro
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
