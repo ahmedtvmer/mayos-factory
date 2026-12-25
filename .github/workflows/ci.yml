@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install
@@ -26,6 +26,8 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Tests
+        if: ${{ !cancelled() }}
         run: pytest -q
       - name: No secrets or private addresses
+        if: ${{ !cancelled() }}
         run: python scripts/check_public_repo.py
