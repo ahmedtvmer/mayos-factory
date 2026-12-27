@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from factory.deploys import Reply
 from factory.drafts import MAX_A_DAY, WORKFLOW, Drafts
 from factory.github import Unavailable
 from factory.state import State
@@ -14,13 +15,17 @@ class FakeApp:
         self.started = []
         self.outcomes = {}
         self.down = False
+        self.blind = False
+
+    def run_link(self, run):
+        return f"https://example.com/{run}"
 
     async def start(self, workflow, inputs):
         if self.down:
             raise Unavailable("GitHub gave no usable answer.")
         assert workflow == WORKFLOW
         self.started.append(inputs["signal"])
-        return len(self.started)
+        return None if self.blind else len(self.started)
 
     async def outcome(self, run_id):
         return self.outcomes.get(run_id, "running")
@@ -37,15 +42,36 @@ class FakeMuter:
         self.muted.append(issue_id)
 
 
+class FakeFixes:
+    waiting = 0
+
+    def __init__(self):
+        self.added = []
+        self.busy = set()
+        self.down = False
+
+    def busy_with(self, signal):
+        return signal in self.busy
+
+    async def add(self, signal, text):
+        if self.down:
+            raise Unavailable("GitHub gave no usable answer.")
+        self.added.append((signal, text))
+        return Reply("Approved")
+
+
 class World:
     def __init__(self, path):
         self.now = datetime(2026, 12, 28, 9, tzinfo=UTC)
         self.app, self.muter = FakeApp(), FakeMuter()
+        self.fixes = FakeFixes()
         self.path = path
         self.restart()
 
     def restart(self):
-        self.drafts = Drafts(self.app, self.muter, State(self.path), lambda: self.now)
+        self.drafts = Drafts(
+            self.app, self.fixes, self.muter, State(self.path), lambda: self.now
+        )
 
     def wait(self, **time):
         self.now += timedelta(**time)
@@ -168,3 +194,42 @@ async def test_a_draft_ends_after_seven_days_and_can_come_again(world):
 async def test_an_unknown_draft_is_refused(world):
     assert "don't know" in world.drafts.reject("error-5", "x").text
     assert "don't know" in (await world.drafts.mute("error-5")).text
+
+
+async def test_a_start_github_did_not_confirm_is_never_repeated(world):
+    world.app.blind = True
+    world.drafts.add("error-1")
+    await world.drafts.poll()
+    [message] = await world.drafts.poll()
+    assert "couldn't write a draft" in message.text
+    await world.drafts.poll()
+    assert world.app.started == ["error-1"]
+
+
+async def test_approve_hands_the_draft_over_once(world):
+    await world.write("error-1")
+    assert (await world.drafts.approve("error-1", "words")).text == "Approved"
+    assert "already approved" in (await world.drafts.approve("error-1", "words")).text
+    assert world.fixes.added == [("error-1", "words")]
+
+
+async def test_an_approve_that_github_refuses_can_be_pressed_again(world):
+    await world.write("error-1")
+    world.fixes.down = True
+    assert "Nothing was started" in (await world.drafts.approve("error-1", "x")).text
+    world.fixes.down = False
+    assert (await world.drafts.approve("error-1", "x")).text == "Approved"
+
+
+async def test_an_old_draft_cannot_be_approved(world):
+    await world.write("error-1")
+    world.wait(days=8)
+    assert "has ended" in (await world.drafts.approve("error-1", "x")).text
+    assert world.fixes.added == []
+
+
+async def test_a_problem_being_fixed_gets_no_new_draft(world):
+    world.fixes.busy.add("error-1")
+    world.drafts.add("error-1")
+    await world.drafts.poll()
+    assert world.app.started == []

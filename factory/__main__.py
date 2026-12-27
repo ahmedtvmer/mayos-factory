@@ -18,10 +18,11 @@ from factory.deploy_queue import DeployQueue
 from factory.deploys import Deploys
 from factory.drafts import Drafts
 from factory.errors import Errors
+from factory.fixes import Fixes
 from factory.github import GitHub
 from factory.github_app import GitHubApp
 from factory.production import production_commit
-from factory.sentry import Muter, Sentry
+from factory.sentry import Muter, Sentry, issue_link
 from factory.state import State
 from factory.watch import Watch
 
@@ -44,14 +45,17 @@ def _errors(client: httpx.AsyncClient, settings: Settings, state: State) -> Erro
     return Errors(sentry, state, now)
 
 
-def _drafts(client: httpx.AsyncClient, settings: Settings, state: State) -> Drafts | None:
+def _drafts(
+    client: httpx.AsyncClient, settings: Settings, state: State
+) -> tuple[Drafts, Fixes] | tuple[None, None]:
     if settings.app_id is None or settings.app_key is None:
         logging.getLogger("factory").warning("The GitHub App is not set: no drafts.")
-        return None
+        return None, None
     app = GitHubApp(client, settings.repo, settings.app_id, settings.app_key, now)
     token = settings.sentry_mute_token
     muter = None if token is None else Muter(client, token, settings.sentry_org)
-    return Drafts(app, muter, state, now)
+    fixes = Fixes(app, partial(issue_link, settings.sentry_org), state, now)
+    return Drafts(app, fixes, muter, state, now), fixes
 
 
 async def run(settings: Settings) -> None:
@@ -62,8 +66,8 @@ async def run(settings: Settings) -> None:
         queue = DeployQueue(settings.queue_root)
         deploys = Deploys(watch, queue, state, now)
         errors = _errors(client, settings, state)
-        drafts = _drafts(client, settings, state)
-        async with FactoryBot(settings, watch, deploys, errors, drafts) as bot:
+        drafts, fixes = _drafts(client, settings, state)
+        async with FactoryBot(settings, watch, deploys, errors, drafts, fixes) as bot:
             await bot.start(settings.discord_token)
 
 

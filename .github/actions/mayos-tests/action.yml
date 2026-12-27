@@ -1,0 +1,33 @@
+# The same setup MAYOS's own tests use, for the copy in ./mayos.
+name: Prepare MAYOS's tests
+description: Installs what MAYOS's server tests need
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+    - uses: actions/cache@v6
+      with:
+        path: ~/.cache/huggingface
+        key: mayos-embeddings-${{ runner.os }}-bge-small-en-v1.5
+        restore-keys: mayos-embeddings-${{ runner.os }}-
+    - name: Install and seed
+      shell: bash
+      working-directory: mayos
+      env:
+        SEED_CSV_PATH: tests/fixtures/mock_exercises.csv
+        SEED_CURATION_PATH: tests/fixtures/mock_exercise_curation.csv
+        SEED_FOOD_CSV_PATH: tests/fixtures/smoke_food_library.csv
+        SEED_FOOD_PORTIONS_CSV_PATH: tests/fixtures/smoke_food_portions.csv
+        MODEL_DEVICE: cpu
+        EMBEDDING_MODEL: BAAI/bge-small-en-v1.5
+      run: |
+        sudo apt-get install -y -q libgomp1 sqlite3 > /dev/null
+        uv pip install -q --system --index-url https://download.pytorch.org/whl/cpu "torch>=2.0"
+        uv pip install -q --system -r requirements-lock.txt "pytest>=9"
+        python -c "from core.embeddings import download_model_files, download_arabic_model_files; download_model_files(); download_arabic_model_files()"
+        mkdir -p logs db/users
+        python scripts/intialize_db.py > /dev/null
+        python scripts/seed_vectors.py > /dev/null

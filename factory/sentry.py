@@ -37,6 +37,10 @@ class Details:
     regressed_at: datetime | None
 
 
+def issue_link(org: str, issue_id: str) -> str:
+    return f"https://{org}.sentry.io/issues/{issue_id}/"
+
+
 class Muter:
     """Holds the only token that can change anything in Sentry, and only mutes with it."""
 
@@ -74,10 +78,10 @@ class Sentry:
         self._project = project
         self._environment = environment
         self._base = f"{API}/organizations/{org}/issues/"
-        self._pages = f"https://{org}.sentry.io/issues/"
+        self._org = org
 
     def link(self, issue_id: str) -> str:
-        return f"{self._pages}{issue_id}/"
+        return issue_link(self._org, issue_id)
 
     async def _get(self, path: str, **params: str) -> Any:
         params["environment"] = self._environment

@@ -13,6 +13,7 @@ from factory.config import Settings
 from factory.deploys import Deploys, Reply
 from factory.drafts import Drafts
 from factory.errors import Errors
+from factory.fixes import Fixes
 from factory.messages import Message
 from factory.watch import Watch
 
@@ -22,7 +23,7 @@ TICK_SECONDS = 15
 MAX_LENGTH = 2000
 NO_PINGS = discord.AllowedMentions.none()
 _DEPLOY_ID = re.compile(r"(deploy|confirm|cancel):([0-9a-f]{40})")
-_DRAFT_ID = re.compile(r"(reject|reason|mute):((?:error|test)-[0-9]{1,20})")
+_DRAFT_ID = re.compile(r"(approve|reject|reason|mute):((?:error|test)-[0-9]{1,20})")
 
 
 def _view(*buttons: tuple[str, discord.ButtonStyle, str]) -> discord.ui.View:
@@ -67,6 +68,7 @@ class FactoryBot(discord.Client):
         deploys: Deploys,
         errors: Errors | None = None,
         drafts: Drafts | None = None,
+        fixes: Fixes | None = None,
     ) -> None:
         super().__init__(intents=discord.Intents(guilds=True), allowed_mentions=NO_PINGS)
         self._settings = settings
@@ -74,6 +76,7 @@ class FactoryBot(discord.Client):
         self._deploys = deploys
         self._errors = errors
         self._drafts = drafts
+        self._fixes = fixes
         self._commands = discord.app_commands.CommandTree(self)
         self._loops: list[asyncio.Task[None]] = []
 
@@ -117,6 +120,8 @@ class FactoryBot(discord.Client):
 
     async def poll_drafts(self) -> None:
         await self._say(await self._drafts.poll(), self._drafts.said)
+        if self._fixes is not None:
+            await self._say(await self._fixes.poll(), self._fixes.said)
 
     async def tick(self) -> None:
         await self._say(await self._deploys.tick(), self._deploys.said)
@@ -176,7 +181,10 @@ class FactoryBot(discord.Client):
             await interaction.response.send_modal(_ask_reason(signal))
             return
         await interaction.response.defer(thinking=True)
-        if action == "reason":
+        if action == "approve":
+            draft = interaction.message.content if interaction.message else ""
+            reply = await self._drafts.approve(signal, draft)
+        elif action == "reason":
             reply = self._drafts.reject(signal, _typed(interaction.data))
         else:
             reply = await self._drafts.mute(signal)

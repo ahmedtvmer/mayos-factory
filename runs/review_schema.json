@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["verdict","findings"],"properties":{"verdict":{"type":"string","enum":["merge","fix first"]},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["grade","text"],"properties":{"grade":{"type":"string","enum":["P1","P2","P3"]},"text":{"type":"string"}}}}}}

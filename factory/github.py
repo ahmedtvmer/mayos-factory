@@ -32,6 +32,17 @@ class Check:
     conclusion: str | None
 
 
+def checks_of(data: Any) -> list[Check]:
+    try:
+        runs = [Check(r["id"], r["name"], r["status"], r["conclusion"]) for r in data["check_runs"]]
+        complete = data["total_count"] == len(runs)
+    except (KeyError, TypeError):
+        complete = False
+    if not complete:
+        raise Unavailable("GitHub's list of checks was incomplete.")
+    return runs
+
+
 async def get_json(client: httpx.AsyncClient, url: str, who: str, **request: Any) -> Any:
     try:
         response = await client.get(url, timeout=TIMEOUT_SECONDS, **request)
@@ -65,17 +76,7 @@ class GitHub:
             raise Unavailable("GitHub's list of commits was unclear.") from None
 
     async def checks(self, sha: str) -> list[Check]:
-        data = await self._get(f"commits/{sha}/check-runs?per_page=100")
-        try:
-            runs = [
-                Check(r["id"], r["name"], r["status"], r["conclusion"]) for r in data["check_runs"]
-            ]
-            complete = data["total_count"] == len(runs)
-        except (KeyError, TypeError):
-            complete = False
-        if not complete:
-            raise Unavailable("GitHub's list of checks was incomplete.")
-        return runs
+        return checks_of(await self._get(f"commits/{sha}/check-runs?per_page=100"))
 
     async def first_failure(self, check_id: int) -> str | None:
         """The first test that failed in this check, when it says so."""

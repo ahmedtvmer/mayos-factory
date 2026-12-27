@@ -88,7 +88,6 @@ async def test_how_a_run_ended(world, status, conclusion, expected):
         ("/repos/o/r/installation", None),
         ("/repos/o/r/installation", {}),
         ("/app/installations/5/access_tokens", []),
-        ("/repos/o/r/actions/workflows/w.yml/dispatches", {}),
     ],
 )
 async def test_an_unclear_answer_is_unavailable_and_says_no_secret(world, path, answer):
@@ -96,3 +95,31 @@ async def test_an_unclear_answer_is_unavailable_and_says_no_secret(world, path, 
     with pytest.raises(Unavailable) as caught:
         await world.app.start("w.yml", {})
     assert "short-lived" not in str(caught.value)
+
+
+async def test_a_start_without_a_run_number_is_told_apart_from_a_failed_one(world):
+    world.answers["/repos/o/r/actions/workflows/w.yml/dispatches"] = {}
+    assert await world.app.start("w.yml", {}) is None
+    assert world.requests[-1].headers["X-GitHub-Api-Version"] == "2026-03-10"
+
+
+async def test_each_purpose_gets_its_own_small_token(world):
+    world.answers["/repos/o/r/issues"] = {"number": 12}
+    world.answers["/repos/o/r/pulls"] = [{"number": 13, "head": {"sha": "abc"}}]
+    assert await world.app.create_issue("t", "b", "factory") == 12
+    assert await world.app.pull_request("factory/12-1") == (13, "abc")
+    asked = [json.loads(r.content) for r in world.requests if "access_tokens" in r.url.path]
+    assert [a["permissions"] for a in asked] == [
+        {"issues": "write"},
+        {"actions": "read", "checks": "read", "pull_requests": "read"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("conclusions", "expected"),
+    [(["success", "failure"], "step 1"), (["success", None], "took too long")],
+)
+async def test_the_step_that_stopped_a_run_is_named(world, conclusions, expected):
+    steps = [{"name": f"step {i}", "conclusion": c} for i, c in enumerate(conclusions)]
+    world.answers["/repos/o/r/actions/runs/77/jobs"] = {"jobs": [{"steps": steps}]}
+    assert expected in await world.app.failed_step(77)

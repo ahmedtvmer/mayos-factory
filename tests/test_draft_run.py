@@ -92,7 +92,10 @@ def test_a_long_draft_fits_one_message():
 
 @pytest.mark.parametrize(
     ("signal", "buttons"),
-    [("error-7", ["reject:error-7", "mute:error-7"]), ("test-7", ["reject:test-7"])],
+    [
+        ("error-7", ["approve:error-7", "reject:error-7", "mute:error-7"]),
+        ("test-7", ["approve:test-7", "reject:test-7"]),
+    ],
 )
 def test_the_buttons_name_the_problem(signal, buttons):
     body = draft.post_body(signal, {"kind": "t", "test": "t"}, ANSWER)

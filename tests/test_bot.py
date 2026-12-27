@@ -88,6 +88,10 @@ class FakeDrafts:
     def add(self, signal):
         self.calls.append(("add", signal))
 
+    async def approve(self, signal, text):
+        self.calls.append(("approve", signal, text))
+        return Reply("Approved")
+
     def reject(self, signal, reason):
         self.calls.append(("reject", signal, reason))
         return Reply("Rejected")
@@ -259,7 +263,7 @@ async def test_mute_reaches_the_draft(world):
 
 
 @pytest.mark.parametrize("where", [{"user": 99, "channel": FACTORY}, {"channel": DEPLOYS}])
-@pytest.mark.parametrize("button", ["reject", "reason", "mute"])
+@pytest.mark.parametrize("button", ["approve", "reject", "reason", "mute"])
 async def test_a_stranger_or_another_channel_cannot_answer_a_draft(world, button, where):
     press = Press(f"{button}:error-7", **where)
     await world.bot.on_interaction(press)
@@ -280,3 +284,10 @@ async def test_only_the_owner_can_pause(world):
     owner = Press("", channel=FACTORY)
     await world.bot.answer_command(owner, world.drafts.pause)
     assert owner.answers == ["Paused"]
+
+
+async def test_approve_passes_the_draft_on_as_it_was_posted(world):
+    press = Press("approve:error-7", channel=FACTORY)
+    press.message = SimpleNamespace(content="**Draft: x**")
+    await world.bot.on_interaction(press)
+    assert press.deferred and world.drafts.calls == [("approve", "error-7", "**Draft: x**")]

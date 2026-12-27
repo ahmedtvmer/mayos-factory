@@ -92,6 +92,20 @@ def sentry_back() -> Message:
     return Message("factory", "I can read Sentry again.", remember=("sentry", "ok"))
 
 
-def draft_failed(signal: str, run: int) -> Message:
-    link = f"https://github.com/ahmedtvmer/MAYOS/actions/runs/{run}"
+def fix_opened(link: str) -> Message:
+    text = f"The fix is written and the review says merge: <{link}>. The full tests are running."
+    return Message("factory", text)
+
+
+def fix_ready(link: str) -> Message:
+    text = f"Ready: <{link}>. Tests passed. Review: merge. Merging is up to you."
+    return Message("factory", text)
+
+
+def fix_blocked(reason: str, issue: str, link: str) -> Message:
+    text = f"I couldn't finish a fix. {reason}. Issue: <{issue}>. Details: <{link}>"
+    return Message("factory", text)
+
+
+def draft_failed(signal: str, link: str) -> Message:
     return Message("factory", f"I couldn't write a draft for `{signal}`. <{link}>")
