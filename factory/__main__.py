@@ -16,10 +16,12 @@ from factory.bot import FactoryBot
 from factory.config import ConfigError, Settings, load_settings
 from factory.deploy_queue import DeployQueue
 from factory.deploys import Deploys
+from factory.drafts import Drafts
 from factory.errors import Errors
 from factory.github import GitHub
+from factory.github_app import GitHubApp
 from factory.production import production_commit
-from factory.sentry import Sentry
+from factory.sentry import Muter, Sentry
 from factory.state import State
 from factory.watch import Watch
 
@@ -42,6 +44,16 @@ def _errors(client: httpx.AsyncClient, settings: Settings, state: State) -> Erro
     return Errors(sentry, state, now)
 
 
+def _drafts(client: httpx.AsyncClient, settings: Settings, state: State) -> Drafts | None:
+    if settings.app_id is None or settings.app_key is None:
+        logging.getLogger("factory").warning("The GitHub App is not set: no drafts.")
+        return None
+    app = GitHubApp(client, settings.repo, settings.app_id, settings.app_key, now)
+    token = settings.sentry_mute_token
+    muter = None if token is None else Muter(client, token, settings.sentry_org)
+    return Drafts(app, muter, state, now)
+
+
 async def run(settings: Settings) -> None:
     async with httpx.AsyncClient(headers={"User-Agent": "mayos-factory"}) as client:
         state = State(settings.state_path)
@@ -49,7 +61,9 @@ async def run(settings: Settings) -> None:
         watch = Watch(GitHub(client, settings.repo), health, state)
         queue = DeployQueue(settings.queue_root)
         deploys = Deploys(watch, queue, state, now)
-        async with FactoryBot(settings, watch, deploys, _errors(client, settings, state)) as bot:
+        errors = _errors(client, settings, state)
+        drafts = _drafts(client, settings, state)
+        async with FactoryBot(settings, watch, deploys, errors, drafts) as bot:
             await bot.start(settings.discord_token)
 
 

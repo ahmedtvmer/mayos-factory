@@ -27,6 +27,17 @@ A version has no button when the server can't finish it alone: the app, the webs
 
 Without the token the bot still runs, but it can't see server errors.
 
+## Set up drafts, once
+
+For each problem the bot reports, a run on GitHub reads the error and MAYOS's code and posts a short draft with **Reject** and **Mute** buttons. At most 5 a day. `/pause` stops new runs, and `/resume` continues with the waiting ones. `.github/workflows/draft.yml` can only read, and MAYOS calls it pinned to an exact version.
+
+1. Create a GitHub App without a webhook, installed on MAYOS only, with these repository permissions: **Actions**, **Contents**, **Issues** and **Pull requests** read and write, **Checks** read. Put its App ID and its key file (`base64 -w0 key.pem`) in the server's `.env` file.
+2. In Sentry, make a second internal integration with only **Issue & Event: Write**, for Mute. It stays on the server.
+3. In MAYOS's GitHub settings, create the environment `factory`, limited to `master`, with the secrets `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), `SENTRY_READ_TOKEN` and `DRAFT_WEBHOOK`.
+4. Give the bot **Manage Webhooks** on `#factory`. It then makes the address for `DRAFT_WEBHOOK` itself: run `python -m factory.make_webhook` in its container and pipe the output into `gh secret set`.
+
+Without the App the bot still runs, but writes no drafts.
+
 ## Set up the server, once
 
 Run these on the server as its administrator:
@@ -41,7 +52,7 @@ id -u factory; id -g factory
 sudo nano /opt/factory/.env
 ```
 
-`/opt/factory/.env` holds seven lines:
+`/opt/factory/.env` holds these lines:
 
 ```text
 FACTORY_UID=
@@ -51,6 +62,9 @@ FACTORY_OWNER_DISCORD_ID=
 FACTORY_CHANNEL_ID=
 DEPLOYS_CHANNEL_ID=
 SENTRY_READ_TOKEN=
+FACTORY_APP_ID=
+FACTORY_APP_KEY=
+SENTRY_MUTE_TOKEN=
 ```
 
 Then install MAYOS's deploy queue: see "Factory deploy queue" in MAYOS's `docs/DEPLOYMENT.md`. If `/opt/mayos/src` already exists, skip its `git clone` line.

@@ -64,11 +64,41 @@ class Press:
         self.channel_id = channel
         self.data = {"custom_id": custom_id}
         self.deferred = False
-        self.response = SimpleNamespace(defer=self._defer)
+        self.modals = []
+        self.answers = []
+        self.response = SimpleNamespace(
+            defer=self._defer, send_modal=self._modal, send_message=self._answer
+        )
         self.followup = FakeChannel()
 
     async def _defer(self, **_):
         self.deferred = True
+
+    async def _modal(self, modal):
+        self.modals.append(modal)
+
+    async def _answer(self, text, **_):
+        self.answers.append(text)
+
+
+class FakeDrafts:
+    def __init__(self):
+        self.calls = []
+
+    def add(self, signal):
+        self.calls.append(("add", signal))
+
+    def reject(self, signal, reason):
+        self.calls.append(("reject", signal, reason))
+        return Reply("Rejected")
+
+    async def mute(self, signal):
+        self.calls.append(("mute", signal))
+        return Reply("Muted")
+
+    def pause(self):
+        self.calls.append(("pause",))
+        return Reply("Paused")
 
 
 def labels(options):
@@ -86,10 +116,13 @@ def world(monkeypatch):
         }
     )
     watch, deploys = FakeSource(), FakeSource()
-    bot = FactoryBot(settings, watch, deploys)
+    drafts = FakeDrafts()
+    bot = FactoryBot(settings, watch, deploys, drafts=drafts)
     channels = {FACTORY: FakeChannel(), DEPLOYS: FakeChannel()}
     monkeypatch.setattr(bot, "get_partial_messageable", channels.__getitem__)
-    return SimpleNamespace(bot=bot, watch=watch, deploys=deploys, channels=channels)
+    return SimpleNamespace(
+        bot=bot, watch=watch, deploys=deploys, drafts=drafts, channels=channels
+    )
 
 
 async def test_messages_go_to_their_channel_with_their_button(world):
@@ -197,3 +230,53 @@ async def test_server_errors_reach_the_factory_channel(world):
     world.bot._errors = errors
     await world.bot.poll_errors()
     assert world.channels[FACTORY].sent[0][0] == "Server error" and errors.waiting == []
+
+
+async def test_a_posted_problem_gets_a_draft(world):
+    world.watch.waiting = [Message("factory", "Broken", signal="test-7"), Message("factory", "Hi")]
+    await world.bot.poll()
+    assert world.drafts.calls == [("add", "test-7")]
+
+
+async def test_reject_asks_why_and_the_answer_is_kept(world):
+    press = Press("reject:error-7", channel=FACTORY)
+    await world.bot.on_interaction(press)
+    assert [modal.custom_id for modal in press.modals] == ["reason:error-7"]
+    assert world.drafts.calls == []
+
+    form = Press("reason:error-7", channel=FACTORY)
+    typed = {"type": 4, "custom_id": "x", "value": "Not worth it"}
+    form.data["components"] = [{"type": 1, "components": [typed]}]
+    await world.bot.on_interaction(form)
+    assert world.drafts.calls == [("reject", "error-7", "Not worth it")]
+    assert form.followup.sent[0][0] == "Rejected"
+
+
+async def test_mute_reaches_the_draft(world):
+    press = Press("mute:error-7", channel=FACTORY)
+    await world.bot.on_interaction(press)
+    assert press.deferred and world.drafts.calls == [("mute", "error-7")]
+
+
+@pytest.mark.parametrize("where", [{"user": 99, "channel": FACTORY}, {"channel": DEPLOYS}])
+@pytest.mark.parametrize("button", ["reject", "reason", "mute"])
+async def test_a_stranger_or_another_channel_cannot_answer_a_draft(world, button, where):
+    press = Press(f"{button}:error-7", **where)
+    await world.bot.on_interaction(press)
+    assert not press.deferred and not press.modals and world.drafts.calls == []
+
+
+@pytest.mark.parametrize("custom_id", ["mute:error-", "mute:other-7", "mute:error-7/../8"])
+async def test_a_broken_draft_button_does_nothing(world, custom_id):
+    press = Press(custom_id, channel=FACTORY)
+    await world.bot.on_interaction(press)
+    assert not press.deferred and world.drafts.calls == []
+
+
+async def test_only_the_owner_can_pause(world):
+    stranger = Press("", user=99, channel=FACTORY)
+    await world.bot.answer_command(stranger, world.drafts.pause)
+    assert world.drafts.calls == [] and stranger.answers == ["This is not for you."]
+    owner = Press("", channel=FACTORY)
+    await world.bot.answer_command(owner, world.drafts.pause)
+    assert owner.answers == ["Paused"]

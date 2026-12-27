@@ -94,7 +94,10 @@ class Watch:
             # The same version's slower tests failed too. One message is enough.
             self._state.set("master", remember)
             return None
-        return messages.broken(commit, names, tests, remember)
+        # Only a failure with a named test says enough for a draft.
+        named = next((c.id for c in result.failed if self._first_failures.get(c.id)), None)
+        signal = None if named is None else f"test-{named}"
+        return messages.broken(commit, names, tests, remember, signal)
 
     async def _failing_tests(self, failed: tuple[Check, ...]) -> list[str]:
         for check in failed[:MAX_FAILURES_READ]:

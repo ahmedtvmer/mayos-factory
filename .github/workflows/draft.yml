@@ -1,0 +1,78 @@
+# Writes one draft and posts it to Discord. MAYOS calls this, pinned to an exact version.
+# It can only read. Each secret is given to the one step that needs it.
+name: Draft
+
+on:
+  workflow_call:
+    inputs:
+      signal:
+        description: error-<Sentry issue> or test-<GitHub check>
+        type: string
+        required: true
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: { required: true }
+      SENTRY_READ_TOKEN: { required: true }
+      DRAFT_WEBHOOK: { required: true }
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    environment: factory
+    timeout-minutes: 15
+    env:
+      SIGNAL: ${{ inputs.signal }}
+    steps:
+      - name: This factory version's own steps
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+      - name: MAYOS's code
+        uses: actions/checkout@v7
+        with:
+          repository: ahmedtvmer/MAYOS
+          ref: master
+          fetch-depth: 0
+          path: mayos
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Install Claude
+        run: npm install --global --silent @anthropic-ai/claude-code@2.1.352
+      - name: Gather the facts
+        id: facts
+        env:
+          SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 factory/runs/draft.py facts
+      - name: Go to the version with the problem
+        working-directory: mayos
+        env:
+          COMMIT: ${{ steps.facts.outputs.commit }}
+        run: |
+          if [ -n "$COMMIT" ]; then
+            git checkout --quiet --detach "$COMMIT" 2>/dev/null || echo "Version not found: using master."
+          fi
+      - name: Write the draft
+        working-directory: mayos
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          claude -p --model claude-haiku-5-5 --max-turns 40 \
+            --restricted --safe-mode --strict-mcp-config --tools "Read,Grep,Glob" \
+            --permission-mode dontAsk --no-session-persistence \
+            --output-format json --json-schema "$(cat ../factory/runs/draft_schema.json)" \
+            < "$RUNNER_TEMP/prompt.txt" > "$RUNNER_TEMP/answer.json" 2> /dev/null \
+            || { echo "Claude did not finish."; exit 1; }
+      - name: Post the draft
+        env:
+          DRAFT_WEBHOOK: ${{ secrets.DRAFT_WEBHOOK }}
+        run: python3 factory/runs/draft.py post

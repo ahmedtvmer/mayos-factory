@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["title","what_happens","likely_cause","areas","size"],"properties":{"title":{"type":"string"},"what_happens":{"type":"string"},"likely_cause":{"type":"string"},"areas":{"type":"array","items":{"type":"string"}},"size":{"type":"string","enum":["small","medium","large"]}}}

@@ -20,6 +20,10 @@ services:
       DEPLOYS_CHANNEL_ID: "${DEPLOYS_CHANNEL_ID:?set it in .env}"
       # Without it the bot runs, but sees no server errors.
       SENTRY_READ_TOKEN: "${SENTRY_READ_TOKEN:-}"
+      # Without these the bot reports problems, but writes no drafts.
+      FACTORY_APP_ID: "${FACTORY_APP_ID:-}"
+      FACTORY_APP_KEY: "${FACTORY_APP_KEY:-}"
+      SENTRY_MUTE_TOKEN: "${SENTRY_MUTE_TOKEN:-}"
     volumes:
       - /opt/factory/data:/data
       - /opt/mayos/deploy-queue/requests:/queue/requests

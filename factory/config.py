@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,6 +30,10 @@ class Settings:
     sentry_org: str
     sentry_project: str
     sentry_environment: str
+    # Without the App the bot still reports problems, but writes no drafts.
+    app_id: str | None
+    app_key: str | None = field(repr=False)
+    sentry_mute_token: str | None = field(repr=False)
 
 
 def _required(env: Mapping[str, str], name: str) -> str:
@@ -52,6 +57,20 @@ def _poll_seconds(env: Mapping[str, str]) -> int:
     return int(value)
 
 
+def _app_key(env: Mapping[str, str]) -> str | None:
+    """The App's key file, kept on one line as base64."""
+    value = env.get("FACTORY_APP_KEY", "").strip()
+    if not value:
+        return None
+    try:
+        key = base64.b64decode(value, validate=True).decode("ascii")
+    except ValueError:
+        key = ""
+    if "PRIVATE KEY" not in key:
+        raise ConfigError("FACTORY_APP_KEY must be the App's key file as base64.")
+    return key
+
+
 def load_settings(env: Mapping[str, str]) -> Settings:
     def optional(name: str, default: str) -> str:
         return env.get(name, "").strip() or default
@@ -70,4 +89,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         sentry_org=optional("FACTORY_SENTRY_ORG", "mayos"),
         sentry_project=optional("FACTORY_SENTRY_PROJECT", "mayos-api"),
         sentry_environment=optional("FACTORY_SENTRY_ENVIRONMENT", "production"),
+        app_id=optional("FACTORY_APP_ID", "") or None,
+        app_key=_app_key(env),
+        sentry_mute_token=optional("SENTRY_MUTE_TOKEN", "") or None,
     )
