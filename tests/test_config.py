@@ -1,5 +1,6 @@
 """Settings come from the environment and are checked before the bot starts."""
 
+import base64
 from pathlib import Path
 
 import pytest
@@ -60,3 +61,17 @@ def test_sentry_is_optional_and_its_token_never_shows():
     assert s.sentry_token == "secret-token" and "secret-token" not in repr(s)
     assert (s.sentry_org, s.sentry_project) == ("mayos", "mayos-api")
     assert s.sentry_environment == "production"
+
+
+def test_the_app_key_is_read_from_base64_and_never_shown():
+    key = "-----BEGIN RSA PRIVATE" + " KEY-----\nabc"
+    encoded = base64.b64encode(key.encode()).decode()
+    s = load_settings({**ENV, "FACTORY_APP_ID": "5", "FACTORY_APP_KEY": encoded})
+    assert s.app_key == key and s.app_id == "5" and "abc" not in repr(s)
+
+
+@pytest.mark.parametrize("value", ["not base64!", "aGVsbG8="])
+def test_a_wrong_app_key_is_refused_without_showing_it(value):
+    with pytest.raises(ConfigError) as caught:
+        load_settings({**ENV, "FACTORY_APP_KEY": value})
+    assert value not in str(caught.value)

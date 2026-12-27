@@ -187,3 +187,14 @@ async def test_a_failed_check_is_asked_about_only_once(watch, github):
     github.requests = 0
     await poll(watch)
     assert github.requests <= 4
+
+
+async def test_only_a_named_failing_test_asks_for_a_draft(watch, github):
+    github.push(NEW, red())
+    assert [m.signal for m in await watch.poll() if m.channel == "factory"] == [None]
+
+
+async def test_a_named_failing_test_asks_for_a_draft_about_its_check(watch, github):
+    github.push(NEW, red())
+    github.first_failures[99] = A_TEST
+    assert [m.signal for m in await watch.poll() if m.channel == "factory"] == ["test-99"]

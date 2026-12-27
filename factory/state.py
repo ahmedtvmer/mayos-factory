@@ -18,5 +18,9 @@ class State:
     def set(self, key: str, value: str) -> None:
         self._db.execute("INSERT OR REPLACE INTO state VALUES (?, ?)", (key, value))
 
+    def starting_with(self, prefix: str) -> list[tuple[str, str]]:
+        rows = self._db.execute("SELECT key, value FROM state ORDER BY key")
+        return [(key, value) for key, value in rows if key.startswith(prefix)]
+
     def clear(self, key: str) -> None:
         self._db.execute("DELETE FROM state WHERE key = ?", (key,))

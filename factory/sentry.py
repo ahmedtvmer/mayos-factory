@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from factory.github import Unavailable, get_json
+from factory.github import TIMEOUT_SECONDS, Unavailable, get_json
 
 API = "https://de.sentry.io/api/0"
 # One page is enough: the bot only needs to know whether there were a few.
@@ -35,6 +35,27 @@ class Event:
 class Details:
     first_release: str | None
     regressed_at: datetime | None
+
+
+class Muter:
+    """Holds the only token that can change anything in Sentry, and only mutes with it."""
+
+    def __init__(self, client: httpx.AsyncClient, token: str, org: str) -> None:
+        self._client = client
+        self._headers = {"Authorization": f"Bearer {token}"}
+        self._base = f"{API}/organizations/{org}/issues/"
+
+    async def mute(self, issue_id: str) -> None:
+        try:
+            response = await self._client.put(
+                f"{self._base}{int(issue_id)}/",
+                json={"status": "ignored"},
+                headers=self._headers,
+                timeout=TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+        except httpx.HTTPError:
+            raise Unavailable("Sentry did not accept that.") from None
 
 
 def _time(raw: str) -> datetime:

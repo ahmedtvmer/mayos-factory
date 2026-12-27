@@ -17,6 +17,8 @@ class Message:
     deploy_sha: str | None = None
     # What to remember once this is posted, so it is said only once.
     remember: tuple[str, str] | None = None
+    # The problem to write a draft about, once this is posted.
+    signal: str | None = None
 
 
 def _version(commit: Commit) -> str:
@@ -28,15 +30,17 @@ def _code(text: str) -> str:
     return f"`{' '.join(text.replace('`', ' ').split())[:200]}`"
 
 
-def _count(number: int, word: str) -> str:
+def count(number: int, word: str) -> str:
     return f"{number} {word}{'' if number == 1 else 's'}"
 
 
-def broken(commit: Commit, failed: list[str], tests: list[str], remember: str) -> Message:
+def broken(
+    commit: Commit, failed: list[str], tests: list[str], remember: str, signal: str | None = None
+) -> Message:
     text = f"MAYOS master is broken at {_version(commit)}. Failed: {', '.join(failed)}."
     if tests:
         text += f" First failing test: {', '.join(_code(test) for test in tests)}."
-    return Message("factory", text, remember=("master", remember))
+    return Message("factory", text, remember=("master", remember), signal=signal)
 
 
 def fixed(commit: Commit) -> Message:
@@ -45,7 +49,7 @@ def fixed(commit: Commit) -> Message:
 
 
 def ready(commit: Commit, changes: int | None, pc_reason: str | None) -> Message:
-    size = "an unknown number of changes" if changes is None else _count(changes, "change")
+    size = "an unknown number of changes" if changes is None else count(changes, "change")
     text = f"{_version(commit)} passed every test: {size} since production."
     if pc_reason:
         text += f" It must be deployed from the PC, because {pc_reason}."
@@ -57,21 +61,26 @@ def _error(issue: Issue) -> str:
     return _code(issue.title) + (f" in {_code(issue.where)}" if issue.where else "")
 
 
+def _about(issue: Issue, text: str, now: datetime) -> Message:
+    remember = (f"error:{issue.id}", now.isoformat())
+    return Message("factory", text, remember=remember, signal=f"error-{issue.id}")
+
+
 def error_repeats(
     issue: Issue, events: int, players: int, release: str | None, link: str, now: datetime
 ) -> Message:
-    text = f"Server error: {_error(issue)}. {_count(events, 'time')}"
+    text = f"Server error: {_error(issue)}. {count(events, 'time')}"
     if players:
-        text += f", {_count(players, 'Player')}"
+        text += f", {count(players, 'Player')}"
     text += " in the last hour."
     if release:
         text += f" First seen in version {_code(release[:12])}."
-    return Message("factory", f"{text} <{link}>", remember=(f"error:{issue.id}", now.isoformat()))
+    return _about(issue, f"{text} <{link}>", now)
 
 
 def error_returned(issue: Issue, link: str, now: datetime) -> Message:
     text = f"Server error came back after it was fixed: {_error(issue)}. <{link}>"
-    return Message("factory", text, remember=(f"error:{issue.id}", now.isoformat()))
+    return _about(issue, text, now)
 
 
 def sentry_silent() -> Message:
@@ -81,3 +90,8 @@ def sentry_silent() -> Message:
 
 def sentry_back() -> Message:
     return Message("factory", "I can read Sentry again.", remember=("sentry", "ok"))
+
+
+def draft_failed(signal: str, run: int) -> Message:
+    link = f"https://github.com/ahmedtvmer/MAYOS/actions/runs/{run}"
+    return Message("factory", f"I couldn't write a draft for `{signal}`. <{link}>")
