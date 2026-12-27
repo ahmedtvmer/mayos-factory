@@ -12,8 +12,8 @@ def green() -> list[Check]:
     return [Check(i, name, "completed", "success") for i, name in enumerate(REQUIRED_CHECKS, 1)]
 
 
-def red(name: str = "Lint") -> list[Check]:
-    return [*green(), Check(99, name, "completed", "failure")]
+def red(name: str = "Lint", check_id: int = 99) -> list[Check]:
+    return [*green(), Check(check_id, name, "completed", "failure")]
 
 
 def pending() -> list[Check]:
@@ -26,6 +26,7 @@ class FakeGitHub:
     def __init__(self) -> None:
         self.commits = [Commit(OLD, "Fix"), Commit(PROD, "Before")]
         self.checks_by_sha = {OLD: green(), PROD: green(), NEW: green()}
+        self.first_failures: dict[int, str] = {}
         self.files: list[str] | None = ["service/chat.py"]
         self.down = False
         self.requests = 0
@@ -42,6 +43,10 @@ class FakeGitHub:
     async def checks(self, sha: str) -> list[Check]:
         self._asked()
         return self.checks_by_sha[sha]
+
+    async def first_failure(self, check_id: int) -> str | None:
+        self._asked()
+        return self.first_failures.get(check_id)
 
     async def changed_files(self, base: str, head: str) -> list[str] | None:
         self._asked()

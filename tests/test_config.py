@@ -52,3 +52,11 @@ def test_polling_faster_than_five_minutes_is_refused(value):
 
 def test_slower_polling_is_allowed():
     assert load_settings({**ENV, "FACTORY_POLL_SECONDS": "600"}).poll_seconds == 600
+
+
+def test_sentry_is_optional_and_its_token_never_shows():
+    assert load_settings(ENV).sentry_token is None
+    s = load_settings({**ENV, "SENTRY_READ_TOKEN": "secret-token"})
+    assert s.sentry_token == "secret-token" and "secret-token" not in repr(s)
+    assert (s.sentry_org, s.sentry_project) == ("mayos", "mayos-api")
+    assert s.sentry_environment == "production"

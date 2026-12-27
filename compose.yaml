@@ -18,6 +18,8 @@ services:
       FACTORY_OWNER_DISCORD_ID: "${FACTORY_OWNER_DISCORD_ID:?set it in .env}"
       FACTORY_CHANNEL_ID: "${FACTORY_CHANNEL_ID:?set it in .env}"
       DEPLOYS_CHANNEL_ID: "${DEPLOYS_CHANNEL_ID:?set it in .env}"
+      # Without it the bot runs, but sees no server errors.
+      SENTRY_READ_TOKEN: "${SENTRY_READ_TOKEN:-}"
     volumes:
       - /opt/factory/data:/data
       - /opt/mayos/deploy-queue/requests:/queue/requests

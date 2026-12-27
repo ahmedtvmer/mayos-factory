@@ -78,4 +78,4 @@ def test_failed_names_are_listed():
         Check(202, "Other", "queued", None),
     ]
     assert verdict(checks).state == "red"
-    assert verdict(checks).failed == ("Lint", "Mobile Tests")
+    assert [c.name for c in verdict(checks).failed] == ["Lint", "Mobile Tests"]

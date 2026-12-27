@@ -16,10 +16,30 @@ from factory.bot import FactoryBot
 from factory.config import ConfigError, Settings, load_settings
 from factory.deploy_queue import DeployQueue
 from factory.deploys import Deploys
+from factory.errors import Errors
 from factory.github import GitHub
 from factory.production import production_commit
+from factory.sentry import Sentry
 from factory.state import State
 from factory.watch import Watch
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _errors(client: httpx.AsyncClient, settings: Settings, state: State) -> Errors | None:
+    if settings.sentry_token is None:
+        logging.getLogger("factory").warning("SENTRY_READ_TOKEN is not set: no server errors.")
+        return None
+    sentry = Sentry(
+        client,
+        settings.sentry_token,
+        settings.sentry_org,
+        settings.sentry_project,
+        settings.sentry_environment,
+    )
+    return Errors(sentry, state, now)
 
 
 async def run(settings: Settings) -> None:
@@ -28,8 +48,8 @@ async def run(settings: Settings) -> None:
         health = partial(production_commit, client, settings.health_url)
         watch = Watch(GitHub(client, settings.repo), health, state)
         queue = DeployQueue(settings.queue_root)
-        deploys = Deploys(watch, queue, state, lambda: datetime.now(UTC))
-        async with FactoryBot(settings, watch, deploys) as bot:
+        deploys = Deploys(watch, queue, state, now)
+        async with FactoryBot(settings, watch, deploys, _errors(client, settings, state)) as bot:
             await bot.start(settings.discord_token)
 
 
