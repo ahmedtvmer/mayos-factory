@@ -131,7 +131,8 @@ def _block(name: str, content: object) -> str:
 
 def pytest_passes(repo: Path, tests: list[str]) -> bool:
     command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests]
-    env = {**os.environ, "SKIP_LLM_LOAD": "true"}
+    # A kept compiled copy could stand in for the code that was just put back.
+    env = {**os.environ, "SKIP_LLM_LOAD": "true", "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         done = subprocess.run(
             command, cwd=repo, env=env, capture_output=True, timeout=TEST_MINUTES * 60
