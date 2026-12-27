@@ -168,7 +168,10 @@ def post_body(signal: str, facts: dict, draft: dict) -> dict:
         f"Where: {areas or 'not clear'}",
         f"Size: {plain(draft.get('size'), 20)}",
     ]
-    buttons = [{"type": 2, "style": 4, "label": "Reject", "custom_id": f"reject:{signal}"}]
+    buttons = [
+        {"type": 2, "style": 3, "label": "Approve", "custom_id": f"approve:{signal}"},
+        {"type": 2, "style": 4, "label": "Reject", "custom_id": f"reject:{signal}"},
+    ]
     if signal.startswith("error-"):
         buttons.append(
             {"type": 2, "style": 2, "label": "Mute", "custom_id": f"mute:{signal}"}

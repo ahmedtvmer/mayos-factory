@@ -1,0 +1,158 @@
+# One round of a fix: write it, test it, review it. fix.yml calls this at most twice.
+# No job here can change a repository, and the job that runs the new code holds no secret.
+name: Fix round
+
+on:
+  workflow_call:
+    inputs:
+      signal: { type: string, required: true }
+      issue: { type: string, required: true }
+      base: { type: string, required: true }
+      round: { type: string, required: true }
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: { required: true }
+      SENTRY_READ_TOKEN: { required: true }
+    outputs:
+      verdict:
+        value: ${{ jobs.review.outputs.verdict || 'fix first' }}
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  issues: read
+
+env:
+  SIGNAL: ${{ inputs.signal }}
+  ISSUE: ${{ inputs.issue }}
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    environment: factory
+    timeout-minutes: 60
+    steps:
+      - &factory
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+      - &mayos
+        uses: actions/checkout@v7
+        with:
+          repository: ahmedtvmer/MAYOS
+          ref: ${{ inputs.base }}
+          path: mayos
+          persist-credentials: false
+      - name: The first try
+        if: ${{ inputs.round == '2' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: fix-1-*
+          path: fix
+          merge-multiple: true
+      - uses: ./factory/.github/actions/mayos-tests
+      - &node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - &claude
+        name: Install Claude
+        run: npm install --global --silent @anthropic-ai/claude-code@2.1.352
+      - name: Gather the facts
+        env:
+          SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 factory/runs/fix.py prompt
+      - name: Claude writes the fix
+        working-directory: mayos
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Commands Claude starts don't get the key.
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+          SKIP_LLM_LOAD: "true"
+        run: |
+          claude -p --model claude-opus-5-6 --max-turns 150 \
+            --restricted --safe-mode --strict-mcp-config \
+            --tools "Read,Grep,Glob,Edit,Write,Bash" \
+            --allowedTools "Read,Grep,Glob,Edit,Write,Bash(python -m pytest:*)" \
+            --permission-mode dontAsk --no-session-persistence \
+            --output-format json --json-schema "$(cat ../factory/runs/fix_schema.json)" \
+            < "$RUNNER_TEMP/prompt.txt" > "$RUNNER_TEMP/answer.json" 2> /dev/null \
+            || { echo "Claude did not finish."; exit 1; }
+      - name: The fix keeps to the rules
+        run: python3 factory/runs/fix.py collect
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fix-${{ inputs.round }}-patch
+          path: |
+            fix/fix.patch
+            fix/summary.json
+          retention-days: 1
+
+  test:
+    needs: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    outputs:
+      passed: ${{ steps.test.outputs.passed }}
+    steps:
+      - *factory
+      - *mayos
+      - &patch
+        uses: actions/download-artifact@v8
+        with:
+          name: fix-${{ inputs.round }}-patch
+          path: fix
+      - uses: ./factory/.github/actions/mayos-tests
+      - name: The new test fails without the fix and passes with it
+        id: test
+        run: python factory/runs/fix.py test
+      - uses: actions/upload-artifact@v7
+        if: ${{ steps.test.outputs.passed == 'false' }}
+        with:
+          name: fix-${{ inputs.round }}-findings
+          path: fix/findings.json
+          retention-days: 1
+
+  review:
+    needs: test
+    if: ${{ needs.test.outputs.passed == 'true' }}
+    runs-on: ubuntu-latest
+    environment: factory
+    timeout-minutes: 30
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    steps:
+      - *factory
+      - *mayos
+      - *patch
+      - *node
+      - *claude
+      - name: Gather the facts
+        env:
+          SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 factory/runs/fix.py review
+      - name: Claude reviews the fix
+        working-directory: mayos
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          git apply --whitespace=nowarn ../fix/fix.patch
+          claude -p --model claude-opus-5-6 --max-turns 80 \
+            --restricted --safe-mode --strict-mcp-config --tools "Read,Grep,Glob" \
+            --permission-mode dontAsk --no-session-persistence \
+            --output-format json --json-schema "$(cat ../factory/runs/review_schema.json)" \
+            < "$RUNNER_TEMP/prompt.txt" > "$RUNNER_TEMP/answer.json" 2> /dev/null \
+            || { echo "Claude did not finish."; exit 1; }
+      - name: Read the verdict
+        id: verdict
+        run: python3 factory/runs/fix.py verdict
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fix-${{ inputs.round }}-findings
+          path: fix/findings.json
+          retention-days: 1

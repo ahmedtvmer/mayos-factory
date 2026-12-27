@@ -1,0 +1,94 @@
+# Writes one approved fix and opens a pull request. MAYOS calls this, pinned to an exact version.
+# The only job that can change a repository runs no Claude and none of the new code.
+name: Fix
+
+on:
+  workflow_call:
+    inputs:
+      signal:
+        description: error-<Sentry issue> or test-<GitHub check>
+        type: string
+        required: true
+      issue:
+        description: The number of the MAYOS issue
+        type: string
+        required: true
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: { required: true }
+      SENTRY_READ_TOKEN: { required: true }
+      FACTORY_APP_ID: { required: true }
+      FACTORY_APP_KEY: { required: true }
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  issues: read
+
+jobs:
+  round1:
+    uses: ./.github/workflows/fix_round.yml
+    with:
+      signal: ${{ inputs.signal }}
+      issue: ${{ inputs.issue }}
+      base: ${{ github.sha }}
+      round: "1"
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
+
+  round2:
+    needs: round1
+    if: ${{ needs.round1.outputs.verdict == 'fix first' }}
+    uses: ./.github/workflows/fix_round.yml
+    with:
+      signal: ${{ inputs.signal }}
+      issue: ${{ inputs.issue }}
+      base: ${{ github.sha }}
+      round: "2"
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
+
+  open:
+    needs: [round1, round2]
+    if: ${{ !cancelled() && needs.round1.result == 'success' && needs.round2.result != 'failure' }}
+    runs-on: ubuntu-latest
+    environment: factory
+    timeout-minutes: 10
+    env:
+      ISSUE: ${{ inputs.issue }}
+    steps:
+      - name: The review still said fix first after one correction
+        if: ${{ needs.round1.outputs.verdict != 'merge' && needs.round2.outputs.verdict != 'merge' }}
+        run: exit 1
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: fix-${{ needs.round1.outputs.verdict == 'merge' && '1' || '2' }}-*
+          path: fix
+          merge-multiple: true
+      - name: Become the factory's App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - uses: actions/checkout@v7
+        with:
+          repository: ahmedtvmer/MAYOS
+          ref: ${{ github.sha }}
+          path: mayos
+          token: ${{ steps.app.outputs.token }}
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 factory/runs/fix.py open

@@ -29,7 +29,7 @@ Without the token the bot still runs, but it can't see server errors.
 
 ## Set up drafts, once
 
-For each problem the bot reports, a run on GitHub reads the error and MAYOS's code and posts a short draft with **Reject** and **Mute** buttons. At most 5 a day. `/pause` stops new runs, and `/resume` continues with the waiting ones. `.github/workflows/draft.yml` can only read, and MAYOS calls it pinned to an exact version.
+For each problem the bot reports, a run on GitHub reads the error and MAYOS's code and posts a short draft with **Approve**, **Reject** and **Mute** buttons. At most 5 a day. `/pause` stops new runs, and `/resume` continues with the waiting ones. `.github/workflows/draft.yml` can only read, and MAYOS calls it pinned to an exact version.
 
 1. Create a GitHub App without a webhook, installed on MAYOS only, with these repository permissions: **Actions**, **Contents**, **Issues** and **Pull requests** read and write, **Checks** read. Put its App ID and its key file (`base64 -w0 key.pem`) in the server's `.env` file.
 2. In Sentry, make a second internal integration with only **Issue & Event: Write**, for Mute. It stays on the server.
@@ -37,6 +37,19 @@ For each problem the bot reports, a run on GitHub reads the error and MAYOS's co
 4. Give the bot **Manage Webhooks** on `#factory`. It then makes the address for `DRAFT_WEBHOOK` itself: run `python -m factory.make_webhook` in its container and pipe the output into `gh secret set`.
 
 Without the App the bot still runs, but writes no drafts.
+
+## Fixes
+
+**Approve** makes a MAYOS issue from the draft and starts a fix run, at most 3 a day and one at a time:
+
+1. **Write:** Claude (Opus) writes the fix and a test. It can run tests and nothing else, and can't change any repository.
+2. **Test:** a job without any secret checks that the new test fails without the fix and passes with it.
+3. **Review:** a second Claude run, which can only read, says "merge" or "fix first". One correction round is allowed.
+4. **Open:** a job without Claude checks the changed files against the forbidden list in `runs/fix.py` and opens the pull request as the App.
+
+The bot says "Ready" once MAYOS's full tests pass on the pull request. Merging and deploying stay with the owner. A fix that can't be finished gets the label `factory-blocked` and the step where it stopped. The patch and the review notes pass between the jobs as artifacts that are kept for one day. They hold only what the public pull request would show.
+
+This needs two more secrets in MAYOS's `factory` environment: `FACTORY_APP_ID` and `FACTORY_APP_KEY` (the key file as it is).
 
 ## Set up the server, once
 

@@ -1,0 +1,263 @@
+"""The steps of a fix run on GitHub: python runs/fix.py prompt|collect|test|review|verdict|open
+
+Only the standard library. GitHub's logs are public here: print ids, paths and states only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from runs.draft import Problem, ask, draft_of, gather, plain, scrub  # noqa: E402
+
+GITHUB = "https://api.github.com/repos/ahmedtvmer/MAYOS"
+MAX_FILES = 10
+MAX_PATCH = 200_000
+MAX_DIFF_LINES = 1500
+TEST_MINUTES = 15
+
+# A fix never touches these. The owner changes them in a session of their own.
+FORBIDDEN = (
+    ".github/",
+    ".claude/",
+    ".git/",
+    "deploy/",
+    "docs/agents/",
+    "data/",
+    "database/schema/",
+    # The factory can't run the app's tests.
+    "mobile/",
+)
+FORBIDDEN_FILES = {
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "DECISIONS.md",
+    "Dockerfile",
+    "database/migration_manager.py",
+    # These decide what every test does.
+    "tests/conftest.py",
+    "tests/first_failure.py",
+    "pytest.ini",
+    "pyproject.toml",
+}
+_ORDINARY = {"100644", "100755", "000000"}
+
+
+def git(*args: str, cwd: Path, **more: object) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, **more)
+    if done.returncode:
+        raise Problem(f"git {args[0]} did not work.")
+    return done.stdout
+
+
+def refusal(changes: list[tuple[str, str]], size: int) -> str | None:
+    """Why these changes can't become a pull request. ``changes`` holds (file mode, path)."""
+    paths = [path for _, path in changes]
+    if not paths:
+        return "Nothing was changed"
+    if len(paths) > MAX_FILES or size > MAX_PATCH:
+        return "The fix is too big"
+    for mode, path in changes:
+        plain_path = path.lower()
+        blocked = plain_path in {name.lower() for name in FORBIDDEN_FILES}
+        if blocked or plain_path.startswith(FORBIDDEN) or plain_path.endswith("/conftest.py"):
+            return "The fix needs a file the factory may not touch"
+        if mode not in _ORDINARY:
+            return "The fix holds something other than ordinary files"
+    if not tests_in(paths):
+        return "The fix has no test"
+    if len(tests_in(paths)) == len(paths):
+        return "The fix changes only tests"
+    return None
+
+
+def tests_in(paths: list[str]) -> list[str]:
+    return [path for path in paths if re.fullmatch(r"tests/(?:[\w-]+/)*test_\w+\.py", path)]
+
+
+def staged(repo: Path) -> list[tuple[str, str]]:
+    raw = git("diff", "--cached", "--raw", "--no-renames", "-z", cwd=repo).split("\0")
+    return [(raw[i].split(" ")[1], raw[i + 1]) for i in range(0, len(raw) - 1, 2)]
+
+
+def checked(repo: Path) -> str:
+    """The staged change as a patch, once it is allowed."""
+    patch = git("diff", "--cached", "--binary", "--no-renames", cwd=repo)
+    reason = refusal(staged(repo), len(patch))
+    if reason:
+        raise Problem(f"{reason}.")
+    return patch
+
+
+def apply(repo: Path, patch: Path) -> None:
+    git("apply", "--index", "--whitespace=nowarn", str(patch.resolve()), cwd=repo)
+
+
+def write_prompt(facts: dict, issue: dict, findings: list[str], patch: str) -> str:
+    text = _rules("fix_prompt.md") + _block("problem", issue_of(issue)) + _block("facts", facts)
+    if findings:
+        text += _block("first_try", patch) + _block("what_was_wrong_with_it", findings)
+    return text
+
+
+def review_prompt(facts: dict, issue: dict, patch: str) -> str:
+    return (
+        _rules("review_prompt.md")
+        + _block("problem", issue_of(issue))
+        + _block("facts", facts)
+        + _block("change", patch)
+    )
+
+
+def issue_of(issue: dict) -> dict:
+    return {key: scrub(str(issue.get(key) or ""))[:4000] for key in ("title", "body")}
+
+
+def _rules(name: str) -> str:
+    return Path(__file__).with_name(name).read_text("utf-8")
+
+
+def _block(name: str, content: object) -> str:
+    text = content if isinstance(content, str) else json.dumps(content, indent=1)
+    return f"\n<{name}>\n{text}\n</{name}>\n"
+
+
+def pytest_passes(repo: Path, tests: list[str]) -> bool:
+    command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests]
+    # A kept compiled copy could stand in for the code that was just put back.
+    env = {**os.environ, "SKIP_LLM_LOAD": "true", "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        done = subprocess.run(
+            command, cwd=repo, env=env, capture_output=True, timeout=TEST_MINUTES * 60
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
+
+
+def proof(repo: Path) -> list[str]:
+    """The fix's own tests must pass with it and fail without it."""
+    paths = [path for _, path in staged(repo)]
+    tests = tests_in(paths)
+    if not pytest_passes(repo, tests):
+        return ["P1: The change's own tests do not pass."]
+    code = [path for path in paths if path not in tests]
+    git("restore", "--source=HEAD", "--staged", "--worktree", "--", *code, cwd=repo)
+    if pytest_passes(repo, tests):
+        return ["P1: The new test also passes without the fix, so it does not show the problem."]
+    return []
+
+
+def review_result(answer: dict) -> tuple[str, list[str]]:
+    findings = [
+        f"{item['grade']}: {plain(item.get('text'), 600)}"
+        for item in answer.get("findings") or []
+        if isinstance(item, dict) and item.get("grade") in ("P1", "P2", "P3")
+    ]
+    blocking = any(finding.startswith(("P1", "P2")) for finding in findings)
+    good = answer.get("verdict") == "merge" and not blocking
+    return ("merge" if good else "fix first"), findings
+
+
+def pull_body(issue: str, summary: dict, findings: list[str]) -> str:
+    notes = "\n".join(f"- {finding}" for finding in findings) or "- Nothing left to fix"
+    return (
+        f"Closes #{issue}\n\n{plain(summary.get('summary'), 1500)}\n\n"
+        "The new test fails without this change and passes with it. A second Claude run, "
+        f"which did not see the first one's work, reviewed it.\n\n**Review: merge**\n{notes}\n\n"
+        "Written by the software factory after the owner approved the draft. "
+        "It can't merge its own work.\n\n"
+        "🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
+    )
+
+
+def open_pull(repo: Path, folder: Path, issue: str, branch: str) -> None:
+    summary = json.loads((folder / "summary.json").read_text("utf-8"))
+    findings = json.loads((folder / "findings.json").read_text("utf-8"))
+    apply(repo, folder / "fix.patch")
+    checked(repo)
+    words = " ".join(re.sub(r"[@#`\\]", " ", str(summary.get("title") or "A fix")).split())
+    title = f"{scrub(words)[:100]} (#{issue})"
+    bot = "mayos-factory[bot]"
+    who = ["-c", f"user.name={bot}", "-c", f"user.email={bot}" + "@users.noreply.github.com"]
+    git("checkout", "--quiet", "-b", branch, cwd=repo)
+    note = "Co-Authored-By: Claude Opus 5.6 <noreply" + "@anthropic.com>"
+    git(*who, "commit", "--quiet", "-m", f"{title}\n\n{note}", cwd=repo)
+    git("push", "--quiet", "origin", branch, cwd=repo)
+    done = subprocess.run(
+        ["gh", "pr", "create", "--base", "master", "--head", branch, "--label", "factory"]
+        + ["--title", title, "--body", pull_body(issue, summary, findings)],
+        cwd=repo,
+        capture_output=True,
+    )
+    if done.returncode:
+        raise Problem("GitHub did not open the pull request.")
+
+
+def main(step: str) -> None:
+    here, folder = Path("mayos"), Path("fix")
+    folder.mkdir(exist_ok=True)
+    temp = Path(os.environ["RUNNER_TEMP"])
+    issue = os.environ["ISSUE"]
+    if not re.fullmatch(r"[0-9]{1,9}", issue):
+        raise Problem("The issue number is not a number.")
+
+    def saved(name: str, otherwise: str) -> str:
+        path = folder / name
+        return path.read_text("utf-8") if path.is_file() else otherwise
+
+    if step in ("prompt", "review"):
+        github = os.environ["GITHUB_TOKEN"]
+        facts = gather(os.environ["SIGNAL"], os.environ["SENTRY_READ_TOKEN"], github)
+        about = json.loads(ask(f"{GITHUB}/issues/{issue}", github, "GitHub"))
+        patch = saved("fix.patch", "")
+        if step == "prompt":
+            text = write_prompt(facts, about, json.loads(saved("findings.json", "[]")), patch)
+        else:
+            text = review_prompt(facts, about, patch)
+        (temp / "prompt.txt").write_text(text, "utf-8")
+    elif step == "collect":
+        git("add", "--all", cwd=here)
+        patch = checked(here)
+        summary = draft_of(json.loads((temp / "answer.json").read_text("utf-8")))
+        kept = {key: scrub(str(summary.get(key) or "")) for key in ("title", "summary")}
+        (folder / "fix.patch").write_text(patch, "utf-8", newline="\n")
+        (folder / "summary.json").write_text(json.dumps(kept), "utf-8")
+    elif step == "test":
+        apply(here, folder / "fix.patch")
+        checked(here)
+        findings = proof(here)
+        (folder / "findings.json").write_text(json.dumps(findings), "utf-8")
+        _output("passed", "false" if findings else "true")
+    elif step == "verdict":
+        answer = draft_of(json.loads((temp / "answer.json").read_text("utf-8")))
+        verdict, findings = review_result(answer)
+        (folder / "findings.json").write_text(json.dumps(findings), "utf-8")
+        _output("verdict", verdict)
+    elif step == "open":
+        open_pull(here, folder, issue, f"factory/{issue}-{os.environ['GITHUB_RUN_ID']}")
+    else:
+        raise Problem("I don't know this step.")
+    print(f"{step}: done")
+
+
+def _output(name: str, value: str) -> None:
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(f"{name}={value}\n")
+    print(f"{name}: {value}")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1])
+    except Problem as problem:
+        sys.exit(f"Stopped: {problem}")
+    except Exception as error:  # a traceback could show content in a public log
+        sys.exit(f"Stopped: {type(error).__name__}")
