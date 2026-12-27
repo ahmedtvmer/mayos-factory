@@ -70,3 +70,17 @@ async def test_trouble_is_unavailable_and_repeats_nothing(reply):
     with pytest.raises(Unavailable) as error:
         await github(reply).master_commits()
     assert "private" not in str(error.value) and "secret" not in str(error.value)
+
+
+async def test_first_failure_is_read_from_the_checks_notes():
+    notes = [
+        {"title": "", "message": "Process completed with exit code 1."},
+        {"title": "First failing test", "message": "tests/test_a.py::test_one"},
+    ]
+    assert await github(notes).first_failure(7) == "tests/test_a.py::test_one"
+    assert await github(notes[:1]).first_failure(7) is None
+
+
+async def test_unclear_notes_are_unavailable():
+    with pytest.raises(Unavailable):
+        await github({"message": "no"}).first_failure(7)

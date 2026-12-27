@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from factory.github import Commit
+from factory.sentry import Issue
 
 
 @dataclass(frozen=True)
@@ -21,9 +23,20 @@ def _version(commit: Commit) -> str:
     return f"`{commit.sha[:8]}` ({commit.title})"
 
 
-def broken(commit: Commit, failed: tuple[str, ...]) -> Message:
+def _code(text: str) -> str:
+    """Show text from elsewhere exactly as it is, so it can't format or link anything."""
+    return f"`{' '.join(text.replace('`', ' ').split())[:200]}`"
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def broken(commit: Commit, failed: list[str], tests: list[str], remember: str) -> Message:
     text = f"MAYOS master is broken at {_version(commit)}. Failed: {', '.join(failed)}."
-    return Message("factory", text, remember=("master", "broken"))
+    if tests:
+        text += f" First failing test: {', '.join(_code(test) for test in tests)}."
+    return Message("factory", text, remember=("master", remember))
 
 
 def fixed(commit: Commit) -> Message:
@@ -32,12 +45,39 @@ def fixed(commit: Commit) -> Message:
 
 
 def ready(commit: Commit, changes: int | None, pc_reason: str | None) -> Message:
-    if changes is None:
-        size = "an unknown number of changes"
-    else:
-        size = f"{changes} change{'' if changes == 1 else 's'}"
+    size = "an unknown number of changes" if changes is None else _count(changes, "change")
     text = f"{_version(commit)} passed every test: {size} since production."
     if pc_reason:
         text += f" It must be deployed from the PC, because {pc_reason}."
     sha = None if pc_reason else commit.sha
     return Message("deploys", text, sha, remember=("offered", commit.sha))
+
+
+def _error(issue: Issue) -> str:
+    return _code(issue.title) + (f" in {_code(issue.where)}" if issue.where else "")
+
+
+def error_repeats(
+    issue: Issue, events: int, players: int, release: str | None, link: str, now: datetime
+) -> Message:
+    text = f"Server error: {_error(issue)}. {_count(events, 'time')}"
+    if players:
+        text += f", {_count(players, 'Player')}"
+    text += " in the last hour."
+    if release:
+        text += f" First seen in version {_code(release[:12])}."
+    return Message("factory", f"{text} <{link}>", remember=(f"error:{issue.id}", now.isoformat()))
+
+
+def error_returned(issue: Issue, link: str, now: datetime) -> Message:
+    text = f"Server error came back after it was fixed: {_error(issue)}. <{link}>"
+    return Message("factory", text, remember=(f"error:{issue.id}", now.isoformat()))
+
+
+def sentry_silent() -> Message:
+    text = "I can't read Sentry, so I can't see server errors. Its token may have ended."
+    return Message("factory", text, remember=("sentry", "blind"))
+
+
+def sentry_back() -> Message:
+    return Message("factory", "I can read Sentry again.", remember=("sentry", "ok"))

@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 
 from factory import messages
-from factory.github import Commit, GitHub, Unavailable
+from factory.github import Check, Commit, GitHub, Unavailable
 from factory.messages import Message
 from factory.rules import Verdict, needs_pc, verdict
 from factory.state import State
 
 # With the commit list and the changed files, a poll stays within 4 GitHub requests.
 MAX_CHECKED = 2
+# Asked once for each failed check, on top of those.
+MAX_FAILURES_READ = 4
 
 
 class Watch:
@@ -21,6 +23,7 @@ class Watch:
         self._github = github
         self._health = health
         self._state = state
+        self._first_failures: dict[int, str | None] = {}
 
     async def poll(self) -> list[Message]:
         """What to say now. Call ``said`` after posting each one, or it comes again."""
@@ -28,7 +31,7 @@ class Watch:
             production = await self._health()
             commits = await self._github.master_commits()
             verdicts = await self._verdicts(commits, production)
-            found = [self._master(verdicts), await self._offer(commits, verdicts, production)]
+            found = [await self._master(verdicts), await self._offer(commits, verdicts, production)]
         except Unavailable:
             return []
         return [message for message in found if message is not None]
@@ -68,18 +71,37 @@ class Watch:
                 break
         return found
 
-    def _master(self, verdicts: list[tuple[Commit, Verdict]]) -> Message | None:
-        """The newest finished version decides whether master is broken."""
+    async def _master(self, verdicts: list[tuple[Commit, Verdict]]) -> Message | None:
+        """The newest finished version decides whether master is broken.
+
+        While it is, only a problem not said yet is said: another first failing test.
+        """
         finished = next(((c, v) for c, v in verdicts if v.state != "pending"), None)
         if finished is None:
             return None
         commit, result = finished
-        was_broken = self._state.get("master") == "broken"
-        if result.state == "red" and not was_broken:
-            return messages.broken(commit, result.failed)
-        if result.state == "green" and was_broken:
-            return messages.fixed(commit)
-        return None
+        word, *rest = (self._state.get("master") or "ok").split("\n")
+        if result.state == "green":
+            return messages.fixed(commit) if word == "broken" else None
+        said_at, known = (rest[0], set(rest[1:])) if rest else ("", set())
+        names = [check.name for check in result.failed]
+        tests = await self._failing_tests(result.failed)
+        problems = set(tests or names)
+        if problems <= known:
+            return None
+        remember = "\n".join(["broken", commit.sha, *sorted(known | problems)])
+        if said_at == commit.sha:
+            # The same version's slower tests failed too. One message is enough.
+            self._state.set("master", remember)
+            return None
+        return messages.broken(commit, names, tests, remember)
+
+    async def _failing_tests(self, failed: tuple[Check, ...]) -> list[str]:
+        for check in failed[:MAX_FAILURES_READ]:
+            if check.id not in self._first_failures:
+                self._first_failures[check.id] = await self._github.first_failure(check.id)
+        found = {self._first_failures.get(check.id) for check in failed}
+        return sorted(" ".join(test.split()) for test in found if test)
 
     async def _offer(
         self, commits: list[Commit], verdicts: list[tuple[Commit, Verdict]], production: str

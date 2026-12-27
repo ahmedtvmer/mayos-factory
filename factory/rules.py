@@ -28,7 +28,7 @@ _NEEDS_PC = (
 @dataclass(frozen=True)
 class Verdict:
     state: Literal["green", "red", "pending"]
-    failed: tuple[str, ...] = ()
+    failed: tuple[Check, ...] = ()
 
 
 def verdict(checks: list[Check]) -> Verdict:
@@ -39,7 +39,7 @@ def verdict(checks: list[Check]) -> Verdict:
         name: check.conclusion if check.status == "completed" else None
         for name, check in newest.items()
     }
-    failed = tuple(sorted(name for name, result in results.items() if result in _FAILED))
+    failed = tuple(newest[name] for name in sorted(newest) if results[name] in _FAILED)
     if failed:
         return Verdict("red", failed)
     passed = all(results.get(name) == "success" for name in REQUIRED_CHECKS)

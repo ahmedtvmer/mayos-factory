@@ -10,6 +10,8 @@ import httpx
 TIMEOUT_SECONDS = 15
 # GitHub cuts a comparison's file list here, so a full list can't be trusted.
 MAX_FILES = 300
+# MAYOS's tests publish their first failure as a GitHub note with this title.
+FIRST_FAILURE = "First failing test"
 
 
 class Unavailable(Exception):
@@ -30,9 +32,9 @@ class Check:
     conclusion: str | None
 
 
-async def get_json(client: httpx.AsyncClient, url: str, who: str) -> Any:
+async def get_json(client: httpx.AsyncClient, url: str, who: str, **request: Any) -> Any:
     try:
-        response = await client.get(url, timeout=TIMEOUT_SECONDS)
+        response = await client.get(url, timeout=TIMEOUT_SECONDS, **request)
         response.raise_for_status()
         return response.json()
     except (httpx.HTTPError, ValueError):
@@ -74,6 +76,14 @@ class GitHub:
         if not complete:
             raise Unavailable("GitHub's list of checks was incomplete.")
         return runs
+
+    async def first_failure(self, check_id: int) -> str | None:
+        """The first test that failed in this check, when it says so."""
+        data = await self._get(f"check-runs/{check_id}/annotations")
+        try:
+            return next((n["message"] for n in data if n["title"] == FIRST_FAILURE), None)
+        except (KeyError, TypeError):
+            raise Unavailable("GitHub's notes on a check were unclear.") from None
 
     async def changed_files(self, base: str, head: str) -> list[str] | None:
         """Every path touched, old names included. None when it can't be known."""

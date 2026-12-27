@@ -135,3 +135,55 @@ async def test_nothing_repeats_after_a_restart(github, health, tmp_path):
     await poll(Watch(github, health, State(path)))
     assert await poll(Watch(github, health, State(path))) == []
     assert PROD not in [m.deploy_sha for m in await poll(Watch(github, health, State(path)))]
+
+
+A_TEST, B_TEST = "tests/test_a.py::test_one", "tests/test_b.py::test_two"
+
+
+async def test_the_first_failing_test_is_named(watch, github):
+    await poll(watch)
+    github.push(NEW, red())
+    github.first_failures[99] = A_TEST
+    [message] = await poll(watch)
+    assert A_TEST in message.text
+
+
+async def test_the_same_failing_test_in_a_later_version_is_not_said_again(watch, github):
+    await poll(watch)
+    github.first_failures = {99: A_TEST, 100: A_TEST}
+    github.push(NEW, red("Part 1"))
+    await poll(watch)
+    github.push("d" * 40, red("Part 2", 100))
+    assert await poll(watch) == []
+
+
+async def test_another_failing_test_in_a_later_version_is_said_once(watch, github):
+    await poll(watch)
+    github.first_failures = {99: A_TEST, 100: B_TEST, 101: A_TEST}
+    github.push(NEW, red())
+    await poll(watch)
+    github.push("d" * 40, red(check_id=100))
+    [message] = await poll(watch)
+    assert B_TEST in message.text
+    github.push("e" * 40, red(check_id=101))
+    assert await poll(watch) == []
+
+
+async def test_a_slower_failure_of_the_same_version_adds_no_message(watch, github):
+    await poll(watch)
+    github.first_failures = {99: A_TEST, 100: B_TEST}
+    github.push(NEW, red("Part 2"))
+    await poll(watch)
+    github.checks_by_sha[NEW] = [*red("Part 2"), *red("Part 1", 100)[-1:]]
+    assert await poll(watch) == []
+    github.push("d" * 40, red(check_id=100))
+    assert await poll(watch) == []
+
+
+async def test_a_failed_check_is_asked_about_only_once(watch, github):
+    await poll(watch)
+    github.push(NEW, red())
+    await poll(watch)
+    github.requests = 0
+    await poll(watch)
+    assert github.requests <= 4

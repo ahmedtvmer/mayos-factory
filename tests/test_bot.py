@@ -189,3 +189,11 @@ async def test_a_failing_round_does_not_stop_the_loop(caplog):
     await asyncio.wait_for(done.wait(), 5)
     loop.cancel()
     assert "RuntimeError" in caplog.text and "secret detail" not in caplog.text
+
+
+async def test_server_errors_reach_the_factory_channel(world):
+    errors = FakeSource()
+    errors.waiting = [Message("factory", "Server error")]
+    world.bot._errors = errors
+    await world.bot.poll_errors()
+    assert world.channels[FACTORY].sent[0][0] == "Server error" and errors.waiting == []

@@ -24,6 +24,11 @@ class Settings:
     repo: str
     health_url: str
     poll_seconds: int
+    # Without a token the bot runs, but sees no server errors.
+    sentry_token: str | None = field(repr=False)
+    sentry_org: str
+    sentry_project: str
+    sentry_environment: str
 
 
 def _required(env: Mapping[str, str], name: str) -> str:
@@ -61,4 +66,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         repo=optional("FACTORY_REPO", "ahmedtvmer/MAYOS"),
         health_url=optional("FACTORY_HEALTH_URL", "https://api.mayos.online/healthz"),
         poll_seconds=_poll_seconds(env),
+        sentry_token=optional("SENTRY_READ_TOKEN", "") or None,
+        sentry_org=optional("FACTORY_SENTRY_ORG", "mayos"),
+        sentry_project=optional("FACTORY_SENTRY_PROJECT", "mayos-api"),
+        sentry_environment=optional("FACTORY_SENTRY_ENVIRONMENT", "production"),
     )

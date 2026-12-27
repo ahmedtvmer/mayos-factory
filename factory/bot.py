@@ -11,6 +11,7 @@ import discord
 
 from factory.config import Settings
 from factory.deploys import Deploys, Reply
+from factory.errors import Errors
 from factory.messages import Message
 from factory.watch import Watch
 
@@ -40,11 +41,14 @@ async def forever(step: Callable[[], Awaitable[None]], seconds: float) -> None:
 
 
 class FactoryBot(discord.Client):
-    def __init__(self, settings: Settings, watch: Watch, deploys: Deploys) -> None:
+    def __init__(
+        self, settings: Settings, watch: Watch, deploys: Deploys, errors: Errors | None = None
+    ) -> None:
         super().__init__(intents=discord.Intents(guilds=True), allowed_mentions=NO_PINGS)
         self._settings = settings
         self._watch = watch
         self._deploys = deploys
+        self._errors = errors
         self._loops: list[asyncio.Task[None]] = []
 
     async def setup_hook(self) -> None:
@@ -52,11 +56,19 @@ class FactoryBot(discord.Client):
             asyncio.create_task(forever(self.poll, self._settings.poll_seconds)),
             asyncio.create_task(forever(self.tick, TICK_SECONDS)),
         ]
+        if self._errors is not None:
+            step = forever(self.poll_errors, self._settings.poll_seconds)
+            self._loops.append(asyncio.create_task(step))
 
     async def poll(self) -> None:
         for message in await self._watch.poll():
             await self._post(message)
             self._watch.said(message)
+
+    async def poll_errors(self) -> None:
+        for message in await self._errors.poll():
+            await self._post(message)
+            self._errors.said(message)
 
     async def tick(self) -> None:
         for message in await self._deploys.tick():
