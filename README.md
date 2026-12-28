@@ -53,6 +53,14 @@ To practise, plant a bug on a MAYOS branch named `practice/...` and open a pull 
 
 This needs two more secrets in MAYOS's `factory` environment: `FACTORY_APP_ID` and `FACTORY_APP_KEY` (the key file as it is).
 
+## Daily summary, track record and auto
+
+Every morning the bot says in **#factory** what it did since the last summary and how many drafts and fixes are left today. `/status` says the same at any time. Set `FACTORY_CLAUDE_KEY_ENDS` in the server's `.env` file, and the summary warns two weeks before Claude's key ends. After each summary the bot keeps a second copy of its own small database beside the first.
+
+For server errors and for failed tests it counts the approved fixes in a row that were merged unchanged and held. A fix that stopped, was changed, was closed without merging, was reverted, or whose problem came back sets the count to 0. A run in which Claude found nothing to fix doesn't count.
+
+From 10 in a row the owner can switch a kind on with `/auto`. Its fixes then start without **Approve**. Nothing switches this on by itself, and the first fix that doesn't hold switches it off. Merging and deploying always stay with the owner.
+
 ## Set up the server, once
 
 Run these on the server as its administrator:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -139,6 +140,33 @@ class GitHubApp:
             return (int(found[0]["number"]), str(found[0]["head"]["sha"])) if found else None
         except (KeyError, TypeError, ValueError):
             raise Unavailable("GitHub's list of pull requests was unclear.") from None
+
+    async def pull_result(self, number: int, sha: str) -> Literal["open", "good", "bad"]:
+        """Good means merged exactly as the factory made it, without a request for changes."""
+        pull = await self._read(f"pulls/{number}")
+        try:
+            if pull["state"] == "open":
+                return "open"
+            if not pull["merged"] or pull["head"]["sha"] != sha:
+                return "bad"
+            reviews = await self._read(f"pulls/{number}/reviews?per_page=100")
+            asked = any(review["state"] == "CHANGES_REQUESTED" for review in reviews)
+            return "bad" if asked else "good"
+        except (KeyError, TypeError):
+            raise Unavailable("GitHub's answer about a pull request was unclear.") from None
+
+    async def reverted(self, numbers: set[int]) -> set[int]:
+        """Which of these pull requests a newer commit on master took back."""
+        token = await self._access(contents="read")
+        path = f"repos/{self._repo}/commits?sha=master&per_page=50"
+        data = await self._send("GET", path, token)
+        try:
+            texts = [str(item["commit"]["message"]) for item in data]
+        except (KeyError, TypeError):
+            raise Unavailable("GitHub's list of commits was unclear.") from None
+        taken_back = [text for text in texts if re.search(r"^reverts?\b", text, re.I | re.M)]
+        # GitHub names the branch of a revert after the pull request: revert-12-...
+        return {n for n in numbers if any(re.search(rf"(#|revert-){n}\b", t) for t in taken_back)}
 
     async def _issue(self, method: str, path: str, body: dict) -> Any:
         token = await self._access(issues="write")

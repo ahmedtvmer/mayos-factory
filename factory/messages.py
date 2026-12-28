@@ -30,8 +30,8 @@ def _code(text: str) -> str:
     return f"`{' '.join(text.replace('`', ' ').split())[:200]}`"
 
 
-def count(number: int, word: str) -> str:
-    return f"{number} {word}{'' if number == 1 else 's'}"
+def count(number: int, word: str, many: str | None = None) -> str:
+    return f"{number} {word if number == 1 else many or word + 's'}"
 
 
 def broken(
@@ -110,6 +110,17 @@ def fix_blocked(reason: str, issue: str, link: str) -> Message:
 def fix_not_needed(issue: str) -> Message:
     text = f"Claude read the newest code and changed nothing. Its reason is here: <{issue}>"
     return Message("factory", text)
+
+
+def rolled_back(link: str, auto_ended: bool) -> Message:
+    text = f"A merged fix did not hold: <{link}>."
+    if auto_ended:
+        text += " I ask you before every fix of this kind again."
+    return Message("factory", text)
+
+
+def approved_alone(answer: str) -> Message:
+    return Message("factory", f"Auto is on for this kind, so I didn't wait. {answer}")
 
 
 def draft_failed(signal: str, link: str) -> Message:

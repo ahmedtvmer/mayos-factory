@@ -6,6 +6,8 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from functools import partial
+from typing import Literal
 
 import discord
 
@@ -104,6 +106,16 @@ class FactoryBot(discord.Client):
         async def resume(interaction: discord.Interaction) -> None:
             await self.answer_command(interaction, drafts.resume)
 
+        @self._commands.command(description="What I did, what is left today, and the track record")
+        async def status(interaction: discord.Interaction) -> None:
+            await self.answer_command(interaction, drafts.status)
+
+        @self._commands.command(description="Start fixes of one kind without Approve")
+        async def auto(
+            interaction: discord.Interaction, kind: Literal["error", "test"], on: bool
+        ) -> None:
+            await self.answer_command(interaction, partial(drafts.auto, kind, on))
+
     async def answer_command(
         self, interaction: discord.Interaction, act: Callable[[], Reply]
     ) -> None:
@@ -122,6 +134,7 @@ class FactoryBot(discord.Client):
         await self._say(await self._drafts.poll(), self._drafts.said)
         if self._fixes is not None:
             await self._say(await self._fixes.poll(), self._fixes.said)
+        await self._say(self._drafts.summary(), self._drafts.said)
 
     async def tick(self) -> None:
         await self._say(await self._deploys.tick(), self._deploys.said)

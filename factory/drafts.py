@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from factory import messages
 from factory.deploys import Reply
@@ -12,6 +12,7 @@ from factory.fixes import Fixes
 from factory.github import Unavailable
 from factory.github_app import GitHubApp
 from factory.messages import Message
+from factory.record import Record, kind_of
 from factory.run_queue import Entry, RunQueue
 from factory.sentry import Muter
 from factory.state import State
@@ -43,6 +44,7 @@ class Drafts:
         muter: Muter | None,
         state: State,
         now: Callable[[], datetime],
+        key_ends: date | None = None,
     ) -> None:
         self._queue = RunQueue("draft", WORKFLOW, MAX_A_DAY, RUN_WITHIN, app, state, now)
         self._app = app
@@ -50,12 +52,15 @@ class Drafts:
         self._muter = muter
         self._state = state
         self._now = now
+        self._record = Record(state, now, key_ends)
 
     def add(self, signal: str) -> None:
         """Ask for a draft. A problem that has one open, or a fix on its way, gets no second."""
+        self._record.count("found")
         found = self._queue.read(signal)
         if self._fixes.busy_with(signal):
             return
+        self._fixes.came_back(signal)
         if found is None or found.status not in _OPEN or self._too_old(found):
             self._queue.write(signal, "waiting")
 
@@ -73,11 +78,32 @@ class Drafts:
         # A good run posted the draft itself, with its buttons.
         self._queue.write(entry.signal, "ready" if good else "failed", **entry.more)
         if good:
-            return []
+            self._record.count("drafted")
+            return await self._approve_alone(entry.signal)
         return [messages.draft_failed(entry.signal, self._app.run_link(entry.more["run"]))]
 
+    async def _approve_alone(self, signal: str) -> list[Message]:
+        """Only for a kind the owner switched to auto. The fix still needs their merge."""
+        if not self._record.auto(signal):
+            return []
+        kind = "A server error" if kind_of(signal) == "error" else "A failed test"
+        # The bot can't read the posted draft. The run reads the same facts itself.
+        reply = await self.approve(signal, f"{kind} found by the factory\nThe draft is in Discord.")
+        return [messages.approved_alone(reply.text)]
+
+    def summary(self) -> list[Message]:
+        found = self._record.due(self._queue.left_today, self._fixes.left_today)
+        return [] if found is None else [found]
+
+    def status(self) -> Reply:
+        return Reply(self._record.text(self._queue.left_today, self._fixes.left_today))
+
+    def auto(self, kind: str, on: bool) -> Reply:
+        return self._record.switch(kind, on)
+
     def said(self, message: Message) -> None:
-        """Drafts change their state before posting, so there is nothing to add."""
+        """Drafts change their state before posting. Only the summary has something to add."""
+        self._record.said(message)
 
     def pause(self) -> Reply:
         self._state.set("paused", self._now().isoformat())
@@ -98,6 +124,7 @@ class Drafts:
         except Unavailable as error:
             return Reply(f"{error} Nothing was started. Please press Approve again.")
         self._queue.write(signal, "approved")
+        self._record.count("approved")
         return reply
 
     def reject(self, signal: str, reason: str) -> Reply:
@@ -105,6 +132,7 @@ class Drafts:
         if refusal:
             return Reply(refusal)
         self._queue.write(signal, "rejected", reason=" ".join(reason.split())[:500])
+        self._record.count("rejected")
         return Reply("Rejected. I'll only bring it up again if it comes back after a fix.")
 
     async def mute(self, signal: str) -> Reply:

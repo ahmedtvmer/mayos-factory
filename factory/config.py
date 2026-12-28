@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 MIN_POLL_SECONDS = 300
@@ -34,6 +35,8 @@ class Settings:
     app_id: str | None
     app_key: str | None = field(repr=False)
     sentry_mute_token: str | None = field(repr=False)
+    # When Claude's key on GitHub ends. The daily summary warns two weeks before.
+    claude_key_ends: date | None
 
 
 def _required(env: Mapping[str, str], name: str) -> str:
@@ -55,6 +58,14 @@ def _poll_seconds(env: Mapping[str, str]) -> int:
     if not value.isdecimal() or int(value) < MIN_POLL_SECONDS:
         raise ConfigError(f"FACTORY_POLL_SECONDS must be {MIN_POLL_SECONDS} or more.")
     return int(value)
+
+
+def _date(env: Mapping[str, str], name: str) -> date | None:
+    value = env.get(name, "").strip()
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        raise ConfigError(f"{name} must be a date like 2027-01-31.") from None
 
 
 def _app_key(env: Mapping[str, str]) -> str | None:
@@ -92,4 +103,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         app_id=optional("FACTORY_APP_ID", "") or None,
         app_key=_app_key(env),
         sentry_mute_token=optional("SENTRY_MUTE_TOKEN", "") or None,
+        claude_key_ends=_date(env, "FACTORY_CLAUDE_KEY_ENDS"),
     )

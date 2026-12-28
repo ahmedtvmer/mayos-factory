@@ -7,6 +7,7 @@ import pytest
 from factory.deploys import Reply
 from factory.drafts import MAX_A_DAY, WORKFLOW, Drafts
 from factory.github import Unavailable
+from factory.record import NEEDED, Record
 from factory.state import State
 
 
@@ -44,11 +45,16 @@ class FakeMuter:
 
 class FakeFixes:
     waiting = 0
+    left_today = 3
 
     def __init__(self):
         self.added = []
+        self.returned = []
         self.busy = set()
         self.down = False
+
+    def came_back(self, signal):
+        self.returned.append(signal)
 
     def busy_with(self, signal):
         return signal in self.busy
@@ -233,3 +239,38 @@ async def test_a_problem_being_fixed_gets_no_new_draft(world):
     world.drafts.add("error-1")
     await world.drafts.poll()
     assert world.app.started == []
+
+
+async def finish_a_draft(world, signal="error-5"):
+    world.drafts.add(signal)
+    await world.drafts.poll()
+    world.app.outcomes[len(world.app.started)] = "done"
+    return [message.text for message in await world.drafts.poll()]
+
+
+async def test_auto_approves_only_a_kind_the_owner_switched_on(world):
+    record = Record(State(world.path), lambda: world.now)
+    for run in range(NEEDED):
+        record.result("error-1", run, good=True)
+    assert await finish_a_draft(world) == [] and world.fixes.added == []
+    assert world.drafts.auto("error", True).text.startswith("On")
+    [text] = await finish_a_draft(world, "error-6")
+    assert "didn't wait" in text and [signal for signal, _ in world.fixes.added] == ["error-6"]
+    assert await finish_a_draft(world, "test-7") == []
+
+
+async def test_a_problem_found_again_is_told_to_the_fixes(world):
+    world.drafts.add("error-5")
+    assert world.fixes.returned == ["error-5"]
+
+
+async def test_the_summary_comes_once_a_day_and_counts_from_the_last_one(world):
+    await finish_a_draft(world)
+    [message] = world.drafts.summary()
+    assert "problems found 1, drafts 1" in message.text and "4 drafts, 3 fixes" in message.text
+    world.drafts.add("error-6")  # while the summary is being posted
+    world.drafts.said(message)
+    assert world.drafts.summary() == []
+    world.now += timedelta(days=1)
+    [message] = world.drafts.summary()
+    assert "problems found 1." in message.text
