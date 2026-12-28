@@ -104,7 +104,7 @@ def failure_facts(check: dict, notes: list, log: str) -> dict:
     start = max(log.find("= FAILURES ="), 0)
     commit = str(check.get("head_sha") or "")
     return {
-        "kind": "failed test on master",
+        "kind": "failed test",
         "test": name(test),
         "check": " ".join(str(check.get("name") or "").split())[:100],
         "commit": commit if _COMMIT.fullmatch(commit) else "",

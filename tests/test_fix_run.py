@@ -173,6 +173,10 @@ def test_claude_writes_with_tests_only_and_reviews_without_commands():
     [write] = [s for s in jobs["write"]["steps"] if s.get("name") == "Claude writes the fix"]
     assert "Bash(python -m pytest:*)" in write["run"] and "dontAsk" in write["run"]
     assert write["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
+    # Without its sandbox, Claude can't run a single test.
+    steps = jobs["write"]["steps"]
+    [sandbox] = [s for s in steps if s.get("uses", "").endswith("/claude-sandbox")]
+    assert steps.index(sandbox) < steps.index(write)
     [review] = [s for s in jobs["review"]["steps"] if s.get("name") == "Claude reviews the fix"]
     assert '--tools "Read,Grep,Glob"' in review["run"]
     for step in (write, review):

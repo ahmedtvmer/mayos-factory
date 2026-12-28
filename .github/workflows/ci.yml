@@ -28,6 +28,8 @@ jobs:
       - name: Tests
         if: ${{ !cancelled() }}
         run: pytest -q
+      - uses: ./.github/actions/claude-sandbox
+        if: ${{ !cancelled() }}
       - name: No secrets or private addresses
         if: ${{ !cancelled() }}
         run: python scripts/check_public_repo.py
