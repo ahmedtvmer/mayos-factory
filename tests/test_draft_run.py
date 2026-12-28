@@ -127,7 +127,7 @@ def test_the_real_error_is_not_pushed_out_of_a_long_log():
         *["2026-12-28 13:47:43,836 - mayos.db - INFO - Applying migration"] * 200,
         *["INFO     mayos.db:db.py:1 Applying migration"] * 200,
         "\x1b[31mERROR\x1b[0m    svc.app:app.py:784 Unhandled error",
-        *['    |   File "/opt/x/site-packages/a.py", line 1, in b', "    |     await self.app()"] * 200,
+        *['    |   File "/x/site-packages/a.py", line 1, in b', "    |     await self.app()"] * 200,
         '  File "/home/runner/work/MAYOS/MAYOS/database/a.py", line 7, in run',
         '    cursor.execute("SELECT 1")',
         "    ^^^^^^^^^^^^^^",
