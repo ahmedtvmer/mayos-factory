@@ -115,7 +115,41 @@ def test_a_failed_test_brings_its_name_and_the_failures_part_of_the_log():
     log = "noise " * 5000 + "= FAILURES =\nassert 1 == 2"
     facts = draft.failure_facts(check, notes, log)
     assert facts["test"] == "tests/test_a.py::test_b" and "assert 1 == 2" in facts["log"]
-    assert facts["commit"] == "b" * 40 and len(facts["log"]) <= draft.MAX_LOG
+    assert facts["commit"] == "b" * 40 and len(facts["log"]) <= draft.MAX_LOG + 20
+
+
+def test_the_real_error_is_not_pushed_out_of_a_long_log():
+    """From a real run: 90 routine lines and other packages' code hid the error."""
+    stamp = "2026-12-28T13:47:43.1234567Z "
+    lines = [
+        "= FAILURES =",
+        "E       assert 502 == 201",
+        *["2026-12-28 13:47:43,836 - mayos.db - INFO - Applying migration"] * 200,
+        *["INFO     mayos.db:db.py:1 Applying migration"] * 200,
+        "\x1b[31mERROR\x1b[0m    svc.app:app.py:784 Unhandled error",
+        *['    |   File "/opt/x/site-packages/a.py", line 1, in b', "    |     await self.app()"] * 200,
+        '  File "/home/runner/work/MAYOS/MAYOS/database/a.py", line 7, in run',
+        '    cursor.execute("SELECT 1")',
+        "    ^^^^^^^^^^^^^^",
+        "sqlite3.OperationalError: database schema has changed",
+        "=== 1 failed, 9 passed in 8.68s (0:00:08) ===",
+        *["[command]/usr/bin/git config"] * 500,
+    ]
+    log = draft.useful("\n".join(stamp + line for line in lines))
+    assert log.splitlines() == [
+        "= FAILURES =",
+        "E       assert 502 == 201",
+        "ERROR    svc.app:app.py:784 Unhandled error",
+        '  File "database/a.py", line 7, in run',
+        '    cursor.execute("SELECT 1")',
+        "sqlite3.OperationalError: database schema has changed",
+        "=== 1 failed, 9 passed in 8.68s (0:00:08) ===",
+    ]
+
+
+def test_a_log_that_is_still_too_long_keeps_both_ends():
+    log = draft.useful("= FAILURES =\nfirst\n" + "assert x\n" * 5000 + "last")
+    assert "first" in log and log.endswith("last") and len(log) < draft.MAX_LOG + 20
 
 
 @pytest.mark.parametrize("version", ["1.0.0", "$(id)", "abc\nx=1", ""])

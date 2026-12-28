@@ -25,6 +25,15 @@ _SIGNAL = re.compile(r"(error|test)-([0-9]{1,20})")
 _COMMIT = re.compile(r"[0-9a-f]{7,40}")
 _NAME = re.compile(r"[^\w./<>{}:\[\]-]")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_TIME = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+_FRAME = re.compile(r'File "([^"]+)", line \d+')
+_NOT_MAYOS = re.compile(r"site-packages|hostedtoolcache|/lib/python")
+_RAISED = re.compile(r"[\w.]*(?:Error|Exception|Group|Warning)\b")
+_ROUTINE = re.compile(r" - (?:INFO|DEBUG) - |^(?:INFO|DEBUG) ")
+_MARKS = re.compile(r"[\s|]*[\^~]+[\s^~]*")
+_REPORT_ENDS = re.compile(r"=+ .*\b(?:failed|error)s?\b.* in [\d.]+s\b")
+_HOME = "/home/runner/work/MAYOS/MAYOS/"
 _LONG_NUMBER = re.compile(r"\+?\d(?:[ .-]?\d){7,}")
 
 
@@ -98,17 +107,47 @@ def error_facts(issue: dict, event: dict) -> dict:
     }
 
 
+def useful(log: str) -> str:
+    """A test log's failures without routine messages and other packages' code.
+
+    Those two can fill thousands of lines and push the real error out.
+    """
+    kept: list[str] = []
+    seen: set[str] = set()
+    skipping = False
+    for raw in log[max(log.find("= FAILURES ="), 0) :].splitlines():
+        line = _COLOUR.sub("", _TIME.sub("", raw)).rstrip()
+        # Python's own nested errors draw a frame of | and + in front of each line.
+        inner = line.lstrip(" |+-")
+        frame = _FRAME.match(inner)
+        if frame:
+            skipping = bool(_NOT_MAYOS.search(frame[1])) or inner in seen
+            seen.add(inner)
+        elif skipping and re.match(r"[\s|]{4,}\S", line) and not _RAISED.match(inner):
+            continue
+        else:
+            skipping = False
+        if not (skipping or _ROUTINE.search(line) or _MARKS.fullmatch(line)):
+            kept.append(line.replace(_HOME, ""))
+        if _REPORT_ENDS.match(line):
+            break
+    text = "\n".join(kept)
+    if len(text) <= MAX_LOG:
+        return text
+    half = MAX_LOG // 2
+    return f"{text[:half]}\n[...]\n{text[-half:]}"
+
+
 def failure_facts(check: dict, notes: list, log: str) -> dict:
     """The log's part around the failures. MAYOS's tests hold no Player data."""
     test = next((n["message"] for n in notes if n.get("title") == FIRST_FAILURE), "")
-    start = max(log.find("= FAILURES ="), 0)
     commit = str(check.get("head_sha") or "")
     return {
         "kind": "failed test",
         "test": name(test),
         "check": " ".join(str(check.get("name") or "").split())[:100],
         "commit": commit if _COMMIT.fullmatch(commit) else "",
-        "log": scrub(log[start:][:MAX_LOG]),
+        "log": scrub(useful(log)),
     }
 
 
