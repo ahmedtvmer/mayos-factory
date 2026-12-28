@@ -107,5 +107,10 @@ def fix_blocked(reason: str, issue: str, link: str) -> Message:
     return Message("factory", text)
 
 
+def fix_not_needed(issue: str) -> Message:
+    text = f"Claude read the newest code and changed nothing. Its reason is here: <{issue}>"
+    return Message("factory", text)
+
+
 def draft_failed(signal: str, link: str) -> Message:
     return Message("factory", f"I couldn't write a draft for `{signal}`. <{link}>")

@@ -50,9 +50,42 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
 
+  explain:
+    needs: [round1, round2]
+    if: ${{ !cancelled() && (needs.round1.outputs.verdict == 'nothing' || needs.round2.outputs.verdict == 'nothing') }}
+    runs-on: ubuntu-latest
+    environment: factory
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: fix-${{ needs.round1.outputs.verdict == 'nothing' && '1' || '2' }}-patch
+          path: fix
+      - name: Become the factory's App
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+      - name: Tell the owner why
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: python3 factory/runs/fix.py explain
+      # The bot reads this name.
+      - name: Claude changed nothing and said why on the issue
+        run: exit 1
+
   open:
     needs: [round1, round2]
-    if: ${{ !cancelled() && needs.round1.result == 'success' && needs.round2.result != 'failure' }}
+    if: ${{ !cancelled() && needs.round1.outputs.verdict != 'nothing' && needs.round2.outputs.verdict != 'nothing' && needs.round1.result == 'success' && needs.round2.result != 'failure' }}
     runs-on: ubuntu-latest
     environment: factory
     timeout-minutes: 10

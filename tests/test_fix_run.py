@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from factory.fixes import NOTHING_CHANGED
 from runs import fix
 
 ROOT = Path(__file__).parents[1]
@@ -156,7 +157,10 @@ def test_no_job_holds_both_claudes_key_and_the_right_to_change_the_repository():
     for name, job in jobs.items():
         text = json.dumps(job)
         assert not ("CLAUDE_CODE_OAUTH_TOKEN" in text and "FACTORY_APP" in text), name
-    assert [n for n, j in jobs.items() if "FACTORY_APP" in json.dumps(j)] == ["open"]
+    assert [n for n, j in jobs.items() if "FACTORY_APP" in json.dumps(j)] == ["explain", "open"]
+    # The job that explains may write on issues and nothing else.
+    [app] = [s for s in jobs["explain"]["steps"] if s.get("id") == "app"]
+    assert [k for k in app["with"] if k.startswith("permission-")] == ["permission-issues"]
 
 
 def test_the_job_that_runs_the_new_code_holds_no_secret():
@@ -179,3 +183,31 @@ def test_claude_writes_with_tests_only_and_reviews_without_commands():
 def test_a_fix_gets_at_most_one_correction():
     jobs = load("fix.yml")
     assert [n for n, j in jobs.items() if "fix_round" in j.get("uses", "")] == ["round1", "round2"]
+
+
+@pytest.mark.parametrize("changes", [True, False])
+def test_changing_nothing_is_an_answer(repo, tmp_path, monkeypatch, changes):
+    work = tmp_path / "work"
+    work.mkdir()
+    repo.rename(work / "mayos")
+    if changes:
+        (work / "mayos/tests/test_new.py").write_text("def test_x(): pass\n", "utf-8")
+        (work / "mayos/new.py").write_text("x = 1\n", "utf-8")
+    answer = {"structured_output": {"title": "None", "summary": "Fixed before."}}
+    (tmp_path / "answer.json").write_text(json.dumps(answer), "utf-8")
+    output = tmp_path / "output"
+    monkeypatch.chdir(work)
+    for name, value in (("RUNNER_TEMP", tmp_path), ("GITHUB_OUTPUT", output), ("ISSUE", "7")):
+        monkeypatch.setenv(name, str(value))
+    fix.main("collect")
+    assert output.read_text("utf-8") == f"changed={str(changes).lower()}\n"
+    assert json.loads((work / "fix/summary.json").read_text("utf-8"))["summary"] == "Fixed before."
+    assert (work / "fix/fix.patch").exists() == changes
+
+
+def test_a_run_that_changed_nothing_opens_no_pull_request_and_the_bot_knows_its_step():
+    jobs = load("fix.yml")
+    assert "outputs.verdict != 'nothing'" in jobs["open"]["if"]
+    assert "outputs.verdict == 'nothing'" in jobs["explain"]["if"]
+    assert jobs["explain"]["steps"][-1]["name"] == NOTHING_CHANGED
+    assert "changed == 'true'" in load("fix_round.yml")["test"]["if"]
