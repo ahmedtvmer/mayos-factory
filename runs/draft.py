@@ -119,7 +119,8 @@ def gather(signal: str, sentry_token: str, github_token: str) -> dict:
     kind, number = found.groups()
     if kind == "error":
         issue = json.loads(ask(f"{SENTRY}/{number}/", sentry_token, "Sentry"))
-        latest = f"{SENTRY}/{number}/events/latest/?environment=production"
+        # The bot asks only about production by itself. The owner may ask about staging too.
+        latest = f"{SENTRY}/{number}/events/latest/"
         return error_facts(issue, json.loads(ask(latest, sentry_token, "Sentry")))
     check = json.loads(ask(f"{GITHUB}/check-runs/{number}", github_token, "GitHub"))
     notes = json.loads(ask(f"{GITHUB}/check-runs/{number}/annotations", github_token, "GitHub"))
