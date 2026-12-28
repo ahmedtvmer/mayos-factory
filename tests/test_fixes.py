@@ -6,6 +6,7 @@ import pytest
 
 from factory.fixes import MAX_A_DAY, NOTHING_CHANGED, WORKFLOW, Fixes, issue_text
 from factory.github import Unavailable
+from factory.record import Record
 from factory.state import State
 from tests.fakes import green, pending, red
 
@@ -18,6 +19,8 @@ class FakeApp:
         self.outcomes, self.pulls = {}, {}
         self.tests = pending()
         self.down = False
+        self.result = "open"
+        self.taken_back = set()
 
     def link(self, path):
         return f"https://example.com/{path}"
@@ -41,6 +44,12 @@ class FakeApp:
 
     async def checks(self, sha):
         return self.tests
+
+    async def pull_result(self, number, sha):
+        return self.result
+
+    async def reverted(self, numbers):
+        return numbers & self.taken_back
 
     async def create_issue(self, title, body, label):
         if self.down:
@@ -189,3 +198,51 @@ async def test_nothing_to_fix_is_said_as_an_answer(world, monkeypatch):
     world.app.outcomes[1] = "failed"
     [text] = await world.poll()
     assert "changed nothing" in text and "couldn't" not in text and "issues/101" in text
+
+
+async def merged(world, result="good"):
+    await world.write("error-5")
+    world.app.tests = green()
+    await world.poll()
+    world.app.result = result
+    assert await world.poll() == []
+    return Record(world.state, lambda: world.now)
+
+
+async def test_a_fix_counts_once_it_is_merged_unchanged(world):
+    record = await merged(world)
+    await world.poll()
+    assert record.in_a_row("error") == 1 and record.in_a_row("test") == 0
+
+
+async def test_a_changed_or_closed_fix_does_not_count(world):
+    assert (await merged(world, "bad")).in_a_row("error") == 0
+
+
+async def test_a_revert_resets_the_count_and_is_said_once(world):
+    record = await merged(world)
+    world.app.taken_back = {7}
+    [text] = await world.poll()
+    assert "did not hold" in text and record.in_a_row("error") == 0
+    assert await world.poll() == []
+
+
+async def test_a_problem_that_returns_after_its_fix_resets_the_count(world):
+    record = await merged(world)
+    world.fixes.came_back("error-5")
+    assert record.in_a_row("error") == 0
+
+
+async def test_finding_nothing_to_fix_neither_counts_nor_resets(world, monkeypatch):
+    record = Record(world.state, lambda: world.now)
+    record.result("error-1", 50, good=True)
+
+    async def step(run):
+        return NOTHING_CHANGED
+
+    monkeypatch.setattr(world.app, "failed_step", step)
+    await world.fixes.add("error-5", DRAFT)
+    await world.poll()
+    world.app.outcomes[1] = "failed"
+    await world.poll()
+    assert record.in_a_row("error") == 1

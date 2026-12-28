@@ -55,7 +55,7 @@ def _drafts(
     token = settings.sentry_mute_token
     muter = None if token is None else Muter(client, token, settings.sentry_org)
     fixes = Fixes(app, partial(issue_link, settings.sentry_org), state, now)
-    return Drafts(app, fixes, muter, state, now), fixes
+    return Drafts(app, fixes, muter, state, now, settings.claude_key_ends), fixes
 
 
 async def run(settings: Settings) -> None:

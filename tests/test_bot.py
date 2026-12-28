@@ -88,6 +88,15 @@ class FakeDrafts:
     def add(self, signal):
         self.calls.append(("add", signal))
 
+    async def poll(self):
+        return []
+
+    def summary(self):
+        return [Message("factory", "Summary")]
+
+    def said(self, message):
+        self.calls.append(("said", message.text))
+
     async def approve(self, signal, text):
         self.calls.append(("approve", signal, text))
         return Reply("Approved")
@@ -291,3 +300,9 @@ async def test_approve_passes_the_draft_on_as_it_was_posted(world):
     press.message = SimpleNamespace(content="**Draft: x**")
     await world.bot.on_interaction(press)
     assert press.deferred and world.drafts.calls == [("approve", "error-7", "**Draft: x**")]
+
+
+async def test_the_summary_is_posted_and_remembered(world):
+    await world.bot.poll_drafts()
+    assert [text for text, _ in world.channels[FACTORY].sent] == ["Summary"]
+    assert ("said", "Summary") in world.drafts.calls

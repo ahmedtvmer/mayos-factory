@@ -24,6 +24,8 @@ services:
       FACTORY_APP_ID: "${FACTORY_APP_ID:-}"
       FACTORY_APP_KEY: "${FACTORY_APP_KEY:-}"
       SENTRY_MUTE_TOKEN: "${SENTRY_MUTE_TOKEN:-}"
+      # A date like 2027-01-31. The daily summary warns two weeks before.
+      FACTORY_CLAUDE_KEY_ENDS: "${FACTORY_CLAUDE_KEY_ENDS:-}"
     volumes:
       - /opt/factory/data:/data
       - /opt/mayos/deploy-queue/requests:/queue/requests

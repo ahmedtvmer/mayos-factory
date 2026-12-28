@@ -123,3 +123,31 @@ async def test_the_step_that_stopped_a_run_is_named(world, conclusions, expected
     steps = [{"name": f"step {i}", "conclusion": c} for i, c in enumerate(conclusions)]
     world.answers["/repos/o/r/actions/runs/77/jobs"] = {"jobs": [{"steps": steps}]}
     assert expected in await world.app.failed_step(77)
+
+
+@pytest.mark.parametrize(
+    ("change", "reviews", "expected"),
+    [
+        ({}, [{"state": "COMMENTED"}], "good"),
+        ({}, [{"state": "CHANGES_REQUESTED"}, {"state": "APPROVED"}], "bad"),
+        ({"head": {"sha": "other"}}, [], "bad"),
+        ({"merged": False}, [], "bad"),
+        ({"merged": False, "state": "open"}, [], "open"),
+    ],
+)
+async def test_a_good_pull_request_was_merged_as_it_was_made(world, change, reviews, expected):
+    pull = {"state": "closed", "merged": True, "head": {"sha": "made"}, **change}
+    world.answers["/repos/o/r/pulls/7"] = pull
+    world.answers["/repos/o/r/pulls/7/reviews"] = reviews
+    assert await world.app.pull_result(7, "made") == expected
+
+
+async def test_reverts_are_found_in_every_form_github_writes(world):
+    messages = [
+        'Revert "Fix a (#1) (#12)" (#20)',
+        "Merge pull request #21 from o/revert-13-fix\n\nRevert \"Fix b\"",
+        "Fix the revert button (#14)",
+        "Something else (#130)",
+    ]
+    world.answers["/repos/o/r/commits"] = [{"commit": {"message": text}} for text in messages]
+    assert await world.app.reverted({12, 13, 14, 15}) == {12, 13}

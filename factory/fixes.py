@@ -13,6 +13,7 @@ from factory.deploys import Reply
 from factory.github import Unavailable
 from factory.github_app import GitHubApp
 from factory.messages import Message
+from factory.record import Record
 from factory.rules import verdict
 from factory.run_queue import Entry, RunQueue
 from factory.state import State
@@ -24,6 +25,8 @@ MAX_A_DAY = 3
 # Two rounds of writing, testing and reviewing, each with its own limit on GitHub.
 RUN_WITHIN = timedelta(hours=4)
 TESTS_WITHIN = timedelta(hours=2)
+# A merged fix that is taken back this late says nothing about the factory any more.
+HOLDS_AFTER = timedelta(days=30)
 
 # The step in fix.yml that ends a run in which Claude changed nothing.
 NOTHING_CHANGED = "Claude changed nothing and said why on the issue"
@@ -59,10 +62,22 @@ class Fixes:
         self._state = state
         self._now = now
         self._lock = asyncio.Lock()
+        self._record = Record(state, now)
 
     @property
     def waiting(self) -> int:
         return len(self._queue.with_status("waiting"))
+
+    @property
+    def left_today(self) -> int:
+        return self._queue.left_today
+
+    def came_back(self, signal: str) -> None:
+        """The bot found this problem again. A fix merged for it did not hold."""
+        found = self._queue.read(signal)
+        if found is not None and found.status == "merged":
+            self._record.result(signal, found.more["run"], good=False)
+            self._queue.write(signal, "rolled back", **found.more)
 
     def busy_with(self, signal: str) -> bool:
         found = self._queue.read(signal)
@@ -103,9 +118,34 @@ class Fixes:
             await self._queue.start_next(
                 lambda entry: {"signal": entry.signal, "issue": str(entry.more["issue"])}
             )
+            return await self._follow()
         except Unavailable as error:
             logger.warning("Fixes: %s", error)
         return []
+
+    async def _follow(self) -> list[Message]:
+        """What the owner did with the finished fixes, and whether the merged ones hold."""
+        for entry in self._queue.with_status("ready"):
+            result = await self._app.pull_result(entry.more["pull"], entry.more["sha"])
+            if result == "open":
+                continue
+            self._record.result(entry.signal, entry.more["run"], good=result == "good")
+            if result == "good":
+                self._record.count("merged")
+            status = "merged" if result == "good" else "closed"
+            self._queue.write(entry.signal, status, **entry.more)
+        merged = {
+            entry.more["pull"]: entry
+            for entry in self._queue.with_status("merged")
+            if self._now() - entry.at < HOLDS_AFTER
+        }
+        found = []
+        for number in sorted(await self._app.reverted(set(merged)) if merged else ()):
+            entry = merged[number]
+            ended = self._record.result(entry.signal, entry.more["run"], good=False)
+            self._queue.write(entry.signal, "rolled back", **entry.more)
+            found.append(messages.rolled_back(self._app.link(f"pull/{number}"), ended))
+        return found
 
     def said(self, message: Message) -> None:
         """Fixes change their state before posting, so there is nothing to add."""
@@ -116,6 +156,7 @@ class Fixes:
         if pull is not None:
             number, sha = pull
             self._queue.write(entry.signal, "testing", issue=issue, run=run, pull=number, sha=sha)
+            self._record.count("opened")
             return messages.fix_opened(self._app.link(f"pull/{number}"))
         step = "GitHub did not say which run it started"
         if run is not None:
@@ -139,6 +180,9 @@ class Fixes:
         issue = entry.more["issue"]
         await self._app.block_issue(issue, f"The factory stopped: {reason}. {link}")
         self._queue.write(entry.signal, "blocked", **entry.more)
+        self._record.count("blocked")
+        if reason != NOTHING_CHANGED:
+            self._record.result(entry.signal, entry.more["run"], good=False)
         if reason == NOTHING_CHANGED:
             return messages.fix_not_needed(self._app.link(f"issues/{issue}"))
         return messages.fix_blocked(reason, self._app.link(f"issues/{issue}"), link)

@@ -63,6 +63,10 @@ class RunQueue:
         return int(used) if day == self._now().date().isoformat() else 0
 
     @property
+    def left_today(self) -> int:
+        return max(self._max_a_day - self.used_today(), 0)
+
+    @property
     def paused(self) -> bool:
         return self._state.get("paused") is not None
 
