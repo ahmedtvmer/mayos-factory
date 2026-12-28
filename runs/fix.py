@@ -1,4 +1,6 @@
-"""The steps of a fix run on GitHub: python runs/fix.py prompt|collect|test|review|verdict|open
+"""The steps of a fix run on GitHub: python runs/fix.py <step>
+
+prompt|collect|test|review|verdict|explain|open
 
 Only the standard library. GitHub's logs are public here: print ids, paths and states only.
 """
@@ -201,6 +203,19 @@ def open_pull(repo: Path, folder: Path, issue: str, branch: str) -> None:
         raise Problem("GitHub did not open the pull request.")
 
 
+def explain(folder: Path, issue: str) -> None:
+    """Claude may find that nothing needs a fix. The owner should read why."""
+    summary = json.loads((folder / "summary.json").read_text("utf-8"))
+    words = plain(summary.get("summary"), 1500) or "It gave no reason."
+    text = f"Claude read the newest code and changed nothing. Its reason: {words}"
+    done = subprocess.run(
+        ["gh", "issue", "comment", issue, "--repo", "ahmedtvmer/MAYOS", "--body", text],
+        capture_output=True,
+    )
+    if done.returncode:
+        raise Problem("GitHub did not take the comment.")
+
+
 def main(step: str) -> None:
     here, folder = Path("mayos"), Path("fix")
     folder.mkdir(exist_ok=True)
@@ -225,11 +240,13 @@ def main(step: str) -> None:
         (temp / "prompt.txt").write_text(text, "utf-8")
     elif step == "collect":
         git("add", "--all", cwd=here)
-        patch = checked(here)
         summary = draft_of(json.loads((temp / "answer.json").read_text("utf-8")))
         kept = {key: scrub(str(summary.get(key) or "")) for key in ("title", "summary")}
-        (folder / "fix.patch").write_text(patch, "utf-8", newline="\n")
         (folder / "summary.json").write_text(json.dumps(kept), "utf-8")
+        changed = bool(staged(here))
+        if changed:
+            (folder / "fix.patch").write_text(checked(here), "utf-8", newline="\n")
+        _output("changed", "true" if changed else "false")
     elif step == "test":
         apply(here, folder / "fix.patch")
         checked(here)
@@ -241,6 +258,8 @@ def main(step: str) -> None:
         verdict, findings = review_result(answer)
         (folder / "findings.json").write_text(json.dumps(findings), "utf-8")
         _output("verdict", verdict)
+    elif step == "explain":
+        explain(folder, issue)
     elif step == "open":
         open_pull(here, folder, issue, f"factory/{issue}-{os.environ['GITHUB_RUN_ID']}")
     else:

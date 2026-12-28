@@ -25,6 +25,9 @@ MAX_A_DAY = 3
 RUN_WITHIN = timedelta(hours=4)
 TESTS_WITHIN = timedelta(hours=2)
 
+# The step in fix.yml that ends a run in which Claude changed nothing.
+NOTHING_CHANGED = "Claude changed nothing and said why on the issue"
+
 _BUSY = ("waiting", "running", "testing")
 
 
@@ -136,4 +139,6 @@ class Fixes:
         issue = entry.more["issue"]
         await self._app.block_issue(issue, f"The factory stopped: {reason}. {link}")
         self._queue.write(entry.signal, "blocked", **entry.more)
+        if reason == NOTHING_CHANGED:
+            return messages.fix_not_needed(self._app.link(f"issues/{issue}"))
         return messages.fix_blocked(reason, self._app.link(f"issues/{issue}"), link)

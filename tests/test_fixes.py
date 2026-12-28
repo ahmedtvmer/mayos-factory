@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from factory.fixes import MAX_A_DAY, WORKFLOW, Fixes, issue_text
+from factory.fixes import MAX_A_DAY, NOTHING_CHANGED, WORKFLOW, Fixes, issue_text
 from factory.github import Unavailable
 from factory.state import State
 from tests.fakes import green, pending, red
@@ -177,3 +177,15 @@ def test_the_issue_calls_nobody_and_points_at_no_other_issue():
 
 def test_an_empty_draft_still_gets_a_title():
     assert issue_text("test-5", "", None)[0]
+
+
+async def test_nothing_to_fix_is_said_as_an_answer(world, monkeypatch):
+    async def step(run):
+        return NOTHING_CHANGED
+
+    monkeypatch.setattr(world.app, "failed_step", step)
+    await world.fixes.add("error-5", DRAFT)
+    await world.poll()
+    world.app.outcomes[1] = "failed"
+    [text] = await world.poll()
+    assert "changed nothing" in text and "couldn't" not in text and "issues/101" in text

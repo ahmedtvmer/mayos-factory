@@ -79,3 +79,9 @@ def test_failed_names_are_listed():
     ]
     assert verdict(checks).state == "red"
     assert [c.name for c in verdict(checks).failed] == ["Lint", "Mobile Tests"]
+
+
+@pytest.mark.parametrize("name", ["draft / draft", "fix / round1 / write"])
+@pytest.mark.parametrize(("status", "result"), [("completed", "failure"), ("queued", None)])
+def test_the_factorys_own_runs_say_nothing_about_a_version(name, status, result):
+    assert verdict([*green(), Check(300, name, status, result)]).state == "green"

@@ -47,7 +47,7 @@ Without the App the bot still runs, but writes no drafts.
 3. **Review:** a second Claude run, which can only read, says "merge" or "fix first". One correction round is allowed.
 4. **Open:** a job without Claude checks the changed files against the forbidden list in `runs/fix.py` and opens the pull request as the App.
 
-The bot says "Ready" once MAYOS's full tests pass on the pull request. Merging and deploying stay with the owner. A fix that can't be finished gets the label `factory-blocked` and the step where it stopped. The patch and the review notes pass between the jobs as artifacts that are kept for one day. They hold only what the public pull request would show.
+The bot says "Ready" once MAYOS's full tests pass on the pull request. Merging and deploying stay with the owner. A fix that can't be finished gets the label `factory-blocked` and the step where it stopped. When Claude finds nothing to fix, it changes nothing and its reason goes on the issue. The patch and the review notes pass between the jobs as artifacts that are kept for one day. They hold only what the public pull request would show.
 
 This needs two more secrets in MAYOS's `factory` environment: `FACTORY_APP_ID` and `FACTORY_APP_KEY` (the key file as it is).
 

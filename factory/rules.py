@@ -14,6 +14,8 @@ REQUIRED_CHECKS = (
 )
 _FAILED = {"failure", "timed_out"}
 _FINE = {"success", "skipped", "neutral"}
+# GitHub lists the factory's own runs beside MAYOS's tests. They say nothing about the version.
+_OWN_RUNS = ("draft / ", "fix / ")
 
 # What the server can't finish without the PC.
 _NEEDS_PC = (
@@ -34,7 +36,8 @@ class Verdict:
 def verdict(checks: list[Check]) -> Verdict:
     newest: dict[str, Check] = {}
     for check in sorted(checks, key=lambda c: c.id):
-        newest[check.name] = check
+        if not check.name.startswith(_OWN_RUNS):
+            newest[check.name] = check
     results = {
         name: check.conclusion if check.status == "completed" else None
         for name, check in newest.items()
