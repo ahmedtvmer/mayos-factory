@@ -49,6 +49,8 @@ Without the App the bot still runs, but writes no drafts.
 
 The bot says "Ready" once MAYOS's full tests pass on the pull request. Merging and deploying stay with the owner. A fix that can't be finished gets the label `factory-blocked` and the step where it stopped. When Claude finds nothing to fix, it changes nothing and its reason goes on the issue. The patch and the review notes pass between the jobs as artifacts that are kept for one day. They hold only what the public pull request would show.
 
+To practise, plant a bug on a MAYOS branch named `practice/...` and open a pull request that is never merged. A fix for its failing test starts from that branch, and its own pull request goes to master, where the bug and its repair cancel out.
+
 This needs two more secrets in MAYOS's `factory` environment: `FACTORY_APP_ID` and `FACTORY_APP_KEY` (the key file as it is).
 
 ## Set up the server, once

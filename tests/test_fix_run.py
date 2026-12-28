@@ -211,3 +211,31 @@ def test_a_run_that_changed_nothing_opens_no_pull_request_and_the_bot_knows_its_
     assert "outputs.verdict == 'nothing'" in jobs["explain"]["if"]
     assert jobs["explain"]["steps"][-1]["name"] == NOTHING_CHANGED
     assert "changed == 'true'" in load("fix_round.yml")["test"]["if"]
+
+
+def practice(branch, tip="b" * 40):
+    answers = {
+        "check-runs/9": {"head_sha": "b" * 40, "check_suite": {"id": 5}},
+        "check-suites/5": {"head_branch": branch},
+        f"git/ref/heads/{branch}": {"object": {"sha": tip}},
+    }
+    return answers.__getitem__
+
+
+@pytest.mark.parametrize(
+    ("signal", "branch", "expected"),
+    [
+        ("error-9", "practice/one", "a"),
+        ("test-9", "master", "a"),
+        ("test-9", None, "a"),
+        ("test-9", "practice/../master", "a"),
+        ("test-9", "practice/one", "b"),
+    ],
+)
+def test_a_fix_starts_from_master_or_a_practice_branch(signal, branch, expected):
+    assert fix.base_of(signal, "a" * 40, practice(branch)) == expected * 40
+
+
+def test_a_practice_branch_that_is_not_mayoss_own_stops_the_fix():
+    with pytest.raises(fix.Problem):
+        fix.base_of("test-9", "a" * 40, practice("practice/one", "c" * 40))

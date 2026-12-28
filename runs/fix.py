@@ -1,6 +1,6 @@
 """The steps of a fix run on GitHub: python runs/fix.py <step>
 
-prompt|collect|test|review|verdict|explain|open
+base|prompt|collect|test|review|verdict|explain|open
 
 Only the standard library. GitHub's logs are public here: print ids, paths and states only.
 """
@@ -12,7 +12,9 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -216,6 +218,25 @@ def explain(folder: Path, issue: str) -> None:
         raise Problem("GitHub did not take the comment.")
 
 
+def base_of(signal: str, master: str, read: Callable[[str], Any]) -> str:
+    """The version a fix starts from: master, or a practice branch of MAYOS itself.
+
+    Someone else's copy of MAYOS can have a branch with such a name too, so the branch
+    must exist in MAYOS and still hold the version whose test failed.
+    """
+    kind, _, number = signal.partition("-")
+    if kind != "test" or not number.isdecimal():
+        return master
+    check = read(f"check-runs/{number}")
+    branch = str(read(f"check-suites/{int(check['check_suite']['id'])}").get("head_branch") or "")
+    if not re.fullmatch(r"practice/[a-z0-9-]{1,40}", branch):
+        return master
+    commit = str(read(f"git/ref/heads/{branch}")["object"]["sha"])
+    if commit != check["head_sha"] or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise Problem("The practice branch has moved on.")
+    return commit
+
+
 def main(step: str) -> None:
     here, folder = Path("mayos"), Path("fix")
     folder.mkdir(exist_ok=True)
@@ -228,7 +249,15 @@ def main(step: str) -> None:
         path = folder / name
         return path.read_text("utf-8") if path.is_file() else otherwise
 
-    if step in ("prompt", "review"):
+    if step == "base":
+        token = os.environ["GITHUB_TOKEN"]
+        commit = base_of(
+            os.environ["SIGNAL"],
+            os.environ["GITHUB_SHA"],
+            lambda path: json.loads(ask(f"{GITHUB}/{path}", token, "GitHub")),
+        )
+        _output("commit", commit)
+    elif step in ("prompt", "review"):
         github = os.environ["GITHUB_TOKEN"]
         facts = gather(os.environ["SIGNAL"], os.environ["SENTRY_READ_TOKEN"], github)
         about = json.loads(ask(f"{GITHUB}/issues/{issue}", github, "GitHub"))
