@@ -68,6 +68,7 @@ jobs:
           SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 factory/runs/fix.py prompt
+      - uses: ./factory/.github/actions/claude-sandbox
       - name: Claude writes the fix
         working-directory: mayos
         env:
