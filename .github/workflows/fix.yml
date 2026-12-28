@@ -26,25 +26,46 @@ permissions:
   issues: read
 
 jobs:
+  base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.base.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: factory
+          persist-credentials: false
+      - name: The version to fix
+        id: base
+        env:
+          SIGNAL: ${{ inputs.signal }}
+          ISSUE: ${{ inputs.issue }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 factory/runs/fix.py base
+
   round1:
+    needs: base
     uses: ./.github/workflows/fix_round.yml
     with:
       signal: ${{ inputs.signal }}
       issue: ${{ inputs.issue }}
-      base: ${{ github.sha }}
+      base: ${{ needs.base.outputs.commit }}
       round: "1"
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
 
   round2:
-    needs: round1
+    needs: [base, round1]
     if: ${{ needs.round1.outputs.verdict == 'fix first' }}
     uses: ./.github/workflows/fix_round.yml
     with:
       signal: ${{ inputs.signal }}
       issue: ${{ inputs.issue }}
-      base: ${{ github.sha }}
+      base: ${{ needs.base.outputs.commit }}
       round: "2"
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -84,7 +105,7 @@ jobs:
         run: exit 1
 
   open:
-    needs: [round1, round2]
+    needs: [base, round1, round2]
     if: ${{ !cancelled() && needs.round1.outputs.verdict != 'nothing' && needs.round2.outputs.verdict != 'nothing' && needs.round1.result == 'success' && needs.round2.result != 'failure' }}
     runs-on: ubuntu-latest
     environment: factory
@@ -118,7 +139,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: ahmedtvmer/MAYOS
-          ref: ${{ github.sha }}
+          ref: ${{ needs.base.outputs.commit }}
           path: mayos
           token: ${{ steps.app.outputs.token }}
       - name: Open the pull request
