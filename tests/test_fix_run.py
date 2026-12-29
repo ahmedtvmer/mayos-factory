@@ -220,18 +220,21 @@ def test_the_job_that_runs_the_new_code_holds_no_secret():
 def test_claude_writes_with_tests_only_and_reviews_without_commands():
     jobs = load("fix_round.yml")
     [write] = [s for s in jobs["write"]["steps"] if s.get("name") == "Claude writes the fix"]
-    assert '"Read,Grep,Glob,Edit,Write,Bash(python -m pytest:*),Bash(app-test:*)"' in write["run"]
-    assert "dontAsk" in write["run"]
-    assert write["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
+    assert write["run"] == "bash ../factory/runs/write_fix.sh"
+    script = (FLOWS.parent.parent / "runs/write_fix.sh").read_text("utf-8")
+    assert '"Read,Grep,Glob,Edit,Write,Bash(python -m pytest:*),Bash(app-test:*)"' in script
+    assert "dontAsk" in script and "claude-settings.json" in script
+    # That option replaces the sandbox with one that has internet and ignores the settings.
+    assert "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" not in json.dumps(jobs) + script
     # Without its sandbox, Claude can't run a single test.
     steps = jobs["write"]["steps"]
     [sandbox] = [s for s in steps if s.get("uses", "").endswith("/claude-sandbox")]
     assert steps.index(sandbox) < steps.index(write)
     [review] = [s for s in jobs["review"]["steps"] if s.get("name") == "Claude reviews the fix"]
     assert '--tools "Read,Grep,Glob"' in review["run"]
-    for step in (write, review):
-        assert "claude-opus-5-6" in step["run"] and "${{" not in step["run"]
-        assert '> "$RUNNER_TEMP/answer.json" 2> /dev/null' in step["run"]
+    for run in (script, review["run"]):
+        assert "claude-opus-5-6" in run and "${{" not in run
+        assert '> "$RUNNER_TEMP/answer.json" 2> /dev/null' in run
 
 
 def test_a_fix_gets_at_most_one_correction():
