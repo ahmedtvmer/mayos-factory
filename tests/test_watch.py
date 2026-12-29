@@ -51,6 +51,20 @@ async def test_release_that_needs_the_pc_has_no_button(watch, github):
     assert await poll(watch) == []
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "offered"), [(87, 87, True), (87, 88, False), (None, None, False)]
+)
+async def test_only_a_new_database_version_holds_the_button_back(
+    watch, github, before, after, offered
+):
+    github.files = ["database/migration_manager.py"]
+    github.ledger = {PROD: before, OLD: after}
+    [message] = await poll(watch)
+    assert (message.deploy_sha == OLD) == offered
+    assert ("database" in message.text) != offered
+    assert (await watch.refusal(OLD) is None) == offered
+
+
 async def test_nothing_is_said_when_production_is_current(watch, health):
     health.sha = OLD[:12]
     assert await poll(watch) == []

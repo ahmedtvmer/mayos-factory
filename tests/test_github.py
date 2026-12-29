@@ -53,6 +53,27 @@ async def test_changed_files_include_the_old_name_of_a_moved_file():
     assert changed == ["a.py", "b.py", "mobile/b.py"]
 
 
+@pytest.mark.parametrize(
+    ("line", "version"),
+    [
+        ("CURRENT_LEDGER_SCHEMA_VERSION: int = 87", 87),
+        ("CURRENT_LEDGER_SCHEMA_VERSION = 88", 88),
+        ("    target: int = CURRENT_LEDGER_SCHEMA_VERSION", None),
+    ],
+)
+async def test_the_database_version_is_read_from_its_line(line, version):
+    asked = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(200, text=f"import json\n\n{line}\n\nOTHER = 5\n")
+
+    gh = GitHub(httpx.AsyncClient(transport=httpx.MockTransport(answer)), "o/r")
+    assert await gh.ledger_version("abc1234") == version
+    base = "https://raw.githubusercontent.com/o/r/abc1234"
+    assert asked == [f"{base}/database/migration_manager.py"]
+
+
 async def test_three_hundred_files_is_unknown():
     files = [{"filename": f"{i}.py"} for i in range(300)]
     assert await github({"status": "ahead", "files": files}).changed_files(A, M) is None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -52,9 +53,21 @@ async def get_json(client: httpx.AsyncClient, url: str, who: str, **request: Any
         raise Unavailable(f"{who} gave no usable answer.") from None
 
 
+async def get_file(client: httpx.AsyncClient, repo: str, commit: str, path: str) -> str:
+    """One file of a public repository, as it was in this commit."""
+    url = f"https://raw.githubusercontent.com/{repo}/{commit}/{path}"
+    try:
+        response = await client.get(url, timeout=TIMEOUT_SECONDS)
+        response.raise_for_status()
+    except httpx.HTTPError:
+        raise Unavailable("GitHub gave no usable answer.") from None
+    return response.text
+
+
 class GitHub:
     def __init__(self, client: httpx.AsyncClient, repo: str) -> None:
         self._client = client
+        self._repo = repo
         self._base = f"https://api.github.com/repos/{repo}"
 
     async def _get(self, path: str) -> Any:
@@ -101,3 +114,9 @@ class GitHub:
             return names
         except (KeyError, TypeError):
             raise Unavailable("GitHub's comparison was unclear.") from None
+
+    async def ledger_version(self, commit: str) -> int | None:
+        """The number of the database's structure in this version. None when it isn't there."""
+        text = await get_file(self._client, self._repo, commit, "database/migration_manager.py")
+        found = re.search(r"^CURRENT_LEDGER_SCHEMA_VERSION\b[^=\n]*= *(\d+)\s*$", text, re.MULTILINE)
+        return int(found[1]) if found else None
