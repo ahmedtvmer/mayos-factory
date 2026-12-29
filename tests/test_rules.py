@@ -15,7 +15,6 @@ from tests.fakes import green
         ("data/food_prices.csv", "library"),
         ("deploy/deploy_server.sh", "deploy"),
         ("database/schema/definitions.py", "database"),
-        ("database/migration_manager.py", "database"),
     ],
 )
 def test_release_needs_the_pc(path, word):
@@ -34,6 +33,12 @@ def test_server_only_release_does_not_need_the_pc():
 
 def test_unknown_files_need_the_pc():
     assert needs_pc(None)
+
+
+def test_a_new_database_version_needs_the_pc():
+    files = ["database/migration_manager.py"]
+    assert needs_pc(files) is None
+    assert needs_pc(files, new_ledger=True) == "the database changed"
 
 
 def test_all_checks_passed_is_green():

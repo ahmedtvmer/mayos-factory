@@ -8,7 +8,7 @@ A small Discord bot that watches [MAYOS](https://github.com/ahmedtvmer/MAYOS) an
 
 It never deploys by itself. It obeys one Discord account, accepts no incoming connections, and cannot read MAYOS's data. Its Sentry token can only read errors, which MAYOS has already cleaned of personal details.
 
-A version has no button when the server can't finish it alone: the app, the website, the exercise or food library, the deploy files or the database changed. Those go out from the PC.
+A version has no button when the server can't finish it alone: the app, the website, the exercise or food library, the deploy files or the structure of the database changed. Those go out from the PC.
 
 ## Set up Discord, once
 

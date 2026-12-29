@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from factory import messages
 from factory.github import Check, Commit, GitHub, Unavailable
 from factory.messages import Message
-from factory.rules import Verdict, needs_pc, verdict
+from factory.rules import LEDGER_UPDATES, Verdict, needs_pc, verdict
 from factory.state import State
 
 # With the commit list and the changed files, a poll stays within 4 GitHub requests.
@@ -53,7 +53,7 @@ class Watch:
                 return "A newer tested version is ready. Use its Deploy button."
         if verdict(await self._github.checks(sha)).state != "green":
             return "This version's tests no longer pass, or are running again."
-        reason = needs_pc(await self._github.changed_files(production, sha))
+        reason = await self._needs_pc(production, sha)
         return f"It must be deployed from the PC, because {reason}." if reason else None
 
     async def production_runs(self, sha: str) -> bool:
@@ -117,5 +117,12 @@ class Watch:
         shas = [c.sha for c in commits]
         base = next((i for i, sha in enumerate(shas) if sha.startswith(production)), None)
         changes = None if base is None else base - shas.index(commit.sha)
-        files = await self._github.changed_files(production, commit.sha)
-        return messages.ready(commit, changes, needs_pc(files))
+        return messages.ready(commit, changes, await self._needs_pc(production, commit.sha))
+
+    async def _needs_pc(self, production: str, sha: str) -> str | None:
+        files = await self._github.changed_files(production, sha)
+        new_ledger = False
+        if files and LEDGER_UPDATES in files:
+            before = await self._github.ledger_version(production)
+            new_ledger = before is None or before != await self._github.ledger_version(sha)
+        return needs_pc(files, new_ledger)

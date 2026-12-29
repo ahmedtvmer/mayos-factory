@@ -28,6 +28,7 @@ class FakeGitHub:
         self.checks_by_sha = {OLD: green(), PROD: green(), NEW: green()}
         self.first_failures: dict[int, str] = {}
         self.files: list[str] | None = ["service/chat.py"]
+        self.ledger: dict[str, int | None] = {}
         self.down = False
         self.requests = 0
 
@@ -51,6 +52,10 @@ class FakeGitHub:
     async def changed_files(self, base: str, head: str) -> list[str] | None:
         self._asked()
         return self.files
+
+    async def ledger_version(self, commit: str) -> int | None:
+        self._asked()
+        return self.ledger[commit]
 
     def push(self, sha: str, checks: list[Check]) -> None:
         self.commits.insert(0, Commit(sha, "New"))
