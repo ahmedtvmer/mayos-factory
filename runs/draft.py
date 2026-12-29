@@ -34,6 +34,10 @@ _ROUTINE = re.compile(r" - (?:INFO|DEBUG) - |^(?:INFO|DEBUG) ")
 _MARKS = re.compile(r"[\s|]*[\^~]+[\s^~]*")
 _REPORT_ENDS = re.compile(r"=+ .*\b(?:failed|error)s?\b.* in [\d.]+s\b")
 _HOME = "/home/runner/work/MAYOS/MAYOS/"
+_APP_RELEASE = re.compile(r"mayos-mobile@(\d+\.\d+\.\d+\+\d+)")
+_APP_PACKAGE = "package:mayos_mobile/"
+_APP_FAILURE = re.compile(r"##\[group\]❌.*?(?=##\[endgroup\]|\Z)", re.DOTALL)
+_TEST_NAME = re.compile(r"[^\w ./<>{}:\[\]-]")
 _LONG_NUMBER = re.compile(r"\+?\d(?:[ .-]?\d){7,}")
 
 
@@ -76,6 +80,7 @@ def scrub(text: str) -> str:
 
 def error_facts(issue: dict, event: dict) -> dict:
     """Only what is listed here goes on. Messages, values and requests never do."""
+    app = str(event.get("platform") or "python") != "python"
     exceptions = []
     for entry in event.get("entries") or []:
         if entry.get("type") != "exception":
@@ -87,28 +92,62 @@ def error_facts(issue: dict, event: dict) -> dict:
                     "type": name(value.get("type")),
                     "frames": [
                         {
-                            "file": name(frame.get("filename")),
+                            "file": file_of(frame, app),
                             "function": name(frame.get("function")),
                             "line": int(frame.get("lineNo") or 0),
-                            "mayos_code": bool(frame.get("inApp")),
+                            "mayos_code": is_ours(frame, app),
                         }
                         for frame in frames
                     ],
                 }
             )
     release = str((event.get("release") or {}).get("version") or "")
+    version = _APP_RELEASE.fullmatch(release)
     return {
-        "kind": "server error",
+        "kind": "app error" if app else "server error",
         "where": name(issue.get("culprit")),
         "times": int(issue.get("count") or 0),
         "players": int(issue.get("userCount") or 0),
         "commit": release if _COMMIT.fullmatch(release) else "",
+        **({"app_version": version[1]} if version else {}),
         "exceptions": exceptions,
     }
 
 
+def is_ours(frame: dict, app: bool) -> bool:
+    # Sentry counts the app's packages as its own code.
+    ours = str(frame.get("absPath") or "").startswith(_APP_PACKAGE)
+    return ours if app else bool(frame.get("inApp"))
+
+
+def file_of(frame: dict, app: bool) -> str:
+    """Dart names only the file. Its package path says where that file is."""
+    path = str((app and frame.get("absPath")) or frame.get("filename") or "")
+    return name(path.replace(_APP_PACKAGE, "mobile/lib/", 1))
+
+
 def useful(log: str) -> str:
-    """A test log's failures without routine messages and other packages' code.
+    """A test log's failures, short enough for Claude."""
+    text = app_failures(log) or server_failures(log)
+    if len(text) <= MAX_LOG:
+        return text
+    half = MAX_LOG // 2
+    return f"{text[:half]}\n[...]\n{text[-half:]}"
+
+
+def app_failures(log: str) -> str:
+    """Flutter puts each failed test in a group of its own, between thousands of passed ones."""
+    plain_log = "\n".join(_COLOUR.sub("", _TIME.sub("", line)) for line in log.splitlines())
+    text = "\n".join(_APP_FAILURE.findall(plain_log)).replace(f"file://{_HOME}", "")
+    text = text.replace(_APP_PACKAGE, "mobile/lib/")
+    lines = (line.rstrip() for line in text.replace(_HOME, "").splitlines())
+    return "\n".join(
+        line for line in lines if line != "<asynchronous suspension>" and "(package:" not in line
+    )
+
+
+def server_failures(log: str) -> str:
+    """Without routine messages and other packages' code.
 
     Those two can fill thousands of lines and push the real error out.
     """
@@ -131,11 +170,7 @@ def useful(log: str) -> str:
             kept.append(line.replace(_HOME, ""))
         if _REPORT_ENDS.match(line):
             break
-    text = "\n".join(kept)
-    if len(text) <= MAX_LOG:
-        return text
-    half = MAX_LOG // 2
-    return f"{text[:half]}\n[...]\n{text[-half:]}"
+    return "\n".join(kept)
 
 
 def failure_facts(check: dict, notes: list, log: str) -> dict:
@@ -144,7 +179,7 @@ def failure_facts(check: dict, notes: list, log: str) -> dict:
     commit = str(check.get("head_sha") or "")
     return {
         "kind": "failed test",
-        "test": name(test),
+        "test": _TEST_NAME.sub("", test)[:200],
         "check": " ".join(str(check.get("name") or "").split())[:100],
         "commit": commit if _COMMIT.fullmatch(commit) else "",
         "log": scrub(useful(log)),
@@ -181,12 +216,13 @@ def plain(value: object, limit: int) -> str:
 
 
 def how_often(facts: dict) -> str:
-    if facts["kind"] != "server error":
+    if facts["kind"] not in ("server error", "app error"):
         return f"First failing test: `{facts['test']}`" if facts["test"] else "A test failed"
     text = f"{facts['times']} times in total"
     if facts["players"]:
         text += f", {facts['players']} Player{'' if facts['players'] == 1 else 's'}"
-    return text + (f", in version `{facts['commit'][:8]}`" if facts["commit"] else "")
+    version = facts["commit"][:8] or facts.get("app_version")
+    return text + (f", in version `{version}`" if version else "")
 
 
 def draft_of(answer: Any) -> dict:
@@ -213,9 +249,7 @@ def post_body(signal: str, facts: dict, draft: dict) -> dict:
         {"type": 2, "style": 4, "label": "Reject", "custom_id": f"reject:{signal}"},
     ]
     if signal.startswith("error-"):
-        buttons.append(
-            {"type": 2, "style": 2, "label": "Mute", "custom_id": f"mute:{signal}"}
-        )
+        buttons.append({"type": 2, "style": 2, "label": "Mute", "custom_id": f"mute:{signal}"})
     return {
         "content": "\n".join(lines)[:2000],
         "allowed_mentions": {"parse": []},

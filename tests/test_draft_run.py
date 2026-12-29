@@ -147,6 +147,84 @@ def test_the_real_error_is_not_pushed_out_of_a_long_log():
     ]
 
 
+def test_a_failed_app_test_is_found_between_thousands_of_passed_ones():
+    """The shape is from a real run of MAYOS's app tests."""
+    stamp = "2026-12-28T00:09:11.1234567Z "
+    home = "/home/runner/work/MAYOS/MAYOS/"
+    passed = ["##[group]✅ Passing tests", *[f"✅ {home}mobile/test/a_test.dart: b"] * 900]
+    lines = [
+        *passed,
+        "##[endgroup]",
+        f"##[group]❌ {home}mobile/test/home_test.dart: shows the list (failed)",
+        "Expected: exactly one matching candidate",
+        f"#4      main.<anonymous closure> (file://{home}mobile/test/home_test.dart:399:7)",
+        "<asynchronous suspension>",
+        "#5      testWidgets.<anonymous closure> (package:flutter_test/src/widget_tester.dart:1:5)",
+        "#6      _Tab._load (package:mayos_mobile/src/tab.dart:9:5)",
+        "##[endgroup]",
+        *passed,
+        "##[endgroup]",
+        "##[error]900 tests passed, 1 failed.",
+    ]
+    assert draft.useful("\n".join(stamp + line for line in lines)).splitlines() == [
+        "##[group]❌ mobile/test/home_test.dart: shows the list (failed)",
+        "Expected: exactly one matching candidate",
+        "#4      main.<anonymous closure> (mobile/test/home_test.dart:399:7)",
+        "#6      _Tab._load (mobile/lib/src/tab.dart:9:5)",
+    ]
+
+
+APP_EVENT = {
+    "platform": "other",
+    "release": {"version": "mayos-mobile@0.1.0+16"},
+    "entries": [
+        {
+            "type": "exception",
+            "data": {
+                "values": [
+                    {
+                        "type": "StateError",
+                        "value": "Mona Example",
+                        "stacktrace": {
+                            "frames": [
+                                {
+                                    "filename": "tab.dart",
+                                    "absPath": "package:mayos_mobile/src/tab.dart",
+                                    "function": "_Tab._load",
+                                    "lineNo": 9,
+                                    "inApp": True,
+                                },
+                                {
+                                    "filename": "consumer.dart",
+                                    "absPath": "package:flutter_riverpod/src/consumer.dart",
+                                    "inApp": True,
+                                },
+                            ]
+                        },
+                    }
+                ]
+            },
+        }
+    ],
+}
+
+
+def test_an_app_error_names_mayoss_own_files_and_the_app_version():
+    facts = draft.error_facts(ISSUE, APP_EVENT)
+    assert facts["kind"] == "app error" and facts["commit"] == ""
+    ours, theirs = facts["exceptions"][0]["frames"]
+    assert (ours["file"], ours["mayos_code"]) == ("mobile/lib/src/tab.dart", True)
+    assert theirs["mayos_code"] is False
+    body = draft.post_body("error-7", facts, ANSWER)["content"]
+    assert "in version `0.1.0+16`" in body and "Mona" not in body + json.dumps(facts)
+
+
+def test_an_app_tests_name_keeps_its_words_but_cannot_format():
+    note = "mobile/test/a_test.dart: shows `the` @list"
+    facts = draft.failure_facts({}, [{"title": "First failing test", "message": note}], "")
+    assert facts["test"] == "mobile/test/a_test.dart: shows the list"
+
+
 def test_a_log_that_is_still_too_long_keeps_both_ends():
     log = draft.useful("= FAILURES =\nfirst\n" + "assert x\n" * 5000 + "last")
     assert "first" in log and log.endswith("last") and len(log) < draft.MAX_LOG + 20

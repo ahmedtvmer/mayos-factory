@@ -12,7 +12,7 @@ from factory.messages import Message
 from factory.state import State
 
 # A kind is the first word of a signal.
-KINDS = {"error": "server errors", "test": "failed tests"}
+KINDS = {"error": "server and app errors", "test": "failed tests"}
 NEEDED = 10
 # 9:00 in Cairo in winter, 10:00 in summer.
 SUMMARY_HOUR = 7

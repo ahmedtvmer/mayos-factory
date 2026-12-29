@@ -1,8 +1,8 @@
-"""Which server errors are worth a message: those that repeat, and those that come back."""
+"""Which errors are worth a message: those that repeat, and those that come back."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 
 from factory import messages
@@ -32,8 +32,15 @@ def players(events: list[Event]) -> int:
 class Errors:
     """Remembers under ``error:<id>`` when an error was last said, so it is said once."""
 
-    def __init__(self, sentry: Sentry, state: State, now: Callable[[], datetime]) -> None:
-        self._sentry = sentry
+    def __init__(
+        self,
+        sentries: tuple[Sentry, ...],
+        state: State,
+        now: Callable[[], datetime],
+        newest_build: Callable[[], Awaitable[int]],
+    ) -> None:
+        self._sentries = sentries
+        self._newest_build = newest_build
         self._state = state
         self._now = now
 
@@ -57,31 +64,45 @@ class Errors:
 
     async def _find(self, now: datetime) -> list[Message]:
         found: list[Message] = []
-        for issue in await self._sentry.issues(now - LOOK_BACK):
-            message = await self._judge(issue, now)
-            if message is not None:
-                found.append(message)
-            if len(found) == MAX_AT_ONCE:
-                break
+        for sentry in self._sentries:
+            for issue in await sentry.issues(now - LOOK_BACK):
+                message = await self._judge(sentry, issue, now)
+                if message is not None:
+                    found.append(message)
+                if len(found) == MAX_AT_ONCE:
+                    return found
         return found
 
-    async def _judge(self, issue: Issue, now: datetime) -> Message | None:
+    async def _events(
+        self, sentry: Sentry, issue: Issue, since: datetime, now: datetime
+    ) -> list[Event]:
+        """Without old app versions: what only those report may be fixed already."""
+        events = await sentry.events(issue.id, since, now)
+        if not (issue.app and events):
+            return events
+        try:
+            newest = await self._newest_build()
+        except Unavailable:
+            return events
+        return [event for event in events if event.build is None or event.build >= newest]
+
+    async def _judge(self, sentry: Sentry, issue: Issue, now: datetime) -> Message | None:
         said = self._state.get(f"error:{issue.id}")
-        link = self._sentry.link(issue.id)
+        link = sentry.link(issue.id)
         if issue.regressed:
-            returned = (await self._sentry.details(issue.id)).regressed_at
+            returned = (await sentry.details(issue.id)).regressed_at
             known = datetime.fromisoformat(said or self._state.get("errors since"))
             if returned is not None and returned > known:
                 # An old app version can report here too, and that is not a server error.
-                if not await self._sentry.events(issue.id, now - LOOK_BACK, now):
+                if not await self._events(sentry, issue, now - LOOK_BACK, now):
                     return None
                 return messages.error_returned(issue, link, now)
         if said is not None or issue.last_seen < now - WINDOW:
             return None
-        events = await self._sentry.events(issue.id, now - WINDOW, now)
+        events = await self._events(sentry, issue, now - WINDOW, now)
         if not repeats(events):
             return None
-        release = (await self._sentry.details(issue.id)).first_release
+        release = (await sentry.details(issue.id)).first_release
         return messages.error_repeats(issue, len(events), players(events), release, link, now)
 
     def _no_answer(self, now: datetime) -> list[Message]:

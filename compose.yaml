@@ -18,7 +18,7 @@ services:
       FACTORY_OWNER_DISCORD_ID: "${FACTORY_OWNER_DISCORD_ID:?set it in .env}"
       FACTORY_CHANNEL_ID: "${FACTORY_CHANNEL_ID:?set it in .env}"
       DEPLOYS_CHANNEL_ID: "${DEPLOYS_CHANNEL_ID:?set it in .env}"
-      # Without it the bot runs, but sees no server errors.
+      # Without it the bot runs, but sees no errors.
       SENTRY_READ_TOKEN: "${SENTRY_READ_TOKEN:-}"
       # Without these the bot reports problems, but writes no drafts.
       FACTORY_APP_ID: "${FACTORY_APP_ID:-}"

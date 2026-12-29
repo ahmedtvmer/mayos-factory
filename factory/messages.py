@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal
 
 from factory.github import Commit
-from factory.sentry import Issue
+from factory.sentry import APP_RELEASE, Issue
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,10 @@ def _error(issue: Issue) -> str:
     return _code(issue.title) + (f" in {_code(issue.where)}" if issue.where else "")
 
 
+def _side(issue: Issue) -> str:
+    return "App" if issue.app else "Server"
+
+
 def _about(issue: Issue, text: str, now: datetime) -> Message:
     remember = (f"error:{issue.id}", now.isoformat())
     return Message("factory", text, remember=remember, signal=f"error-{issue.id}")
@@ -69,22 +73,22 @@ def _about(issue: Issue, text: str, now: datetime) -> Message:
 def error_repeats(
     issue: Issue, events: int, players: int, release: str | None, link: str, now: datetime
 ) -> Message:
-    text = f"Server error: {_error(issue)}. {count(events, 'time')}"
+    text = f"{_side(issue)} error: {_error(issue)}. {count(events, 'time')}"
     if players:
         text += f", {count(players, 'Player')}"
     text += " in the last hour."
     if release:
-        text += f" First seen in version {_code(release[:12])}."
+        text += f" First seen in version {_code(release.removeprefix(APP_RELEASE)[:12])}."
     return _about(issue, f"{text} <{link}>", now)
 
 
 def error_returned(issue: Issue, link: str, now: datetime) -> Message:
-    text = f"Server error came back after it was fixed: {_error(issue)}. <{link}>"
+    text = f"{_side(issue)} error came back after it was fixed: {_error(issue)}. <{link}>"
     return _about(issue, text, now)
 
 
 def sentry_silent() -> Message:
-    text = "I can't read Sentry, so I can't see server errors. Its token may have ended."
+    text = "I can't read Sentry, so I can't see errors. Its token may have ended."
     return Message("factory", text, remember=("sentry", "blind"))
 
 

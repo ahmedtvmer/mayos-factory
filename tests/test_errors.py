@@ -1,4 +1,4 @@
-"""Which server errors are said, and how often."""
+"""Which errors are said, and how often."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -40,6 +40,10 @@ class FakeSentry:
         return f"https://sentry.example/{issue_id}/"
 
 
+async def no_build():
+    raise Unavailable("not asked for the server")
+
+
 class Clock:
     now = START
 
@@ -62,7 +66,7 @@ def sentry(clock):
 
 @pytest.fixture
 def errors(sentry, clock, tmp_path):
-    return Errors(sentry, State(tmp_path / "factory.db"), clock)
+    return Errors((sentry,), State(tmp_path / "factory.db"), clock, no_build)
 
 
 async def poll(errors):
@@ -179,5 +183,54 @@ async def test_an_errors_words_cannot_format_or_link(errors, sentry):
 async def test_nothing_repeats_after_a_restart(sentry, clock, tmp_path):
     path = tmp_path / "factory.db"
     sentry.add("1", "a", "b")
-    assert len(await poll(Errors(sentry, State(path), clock))) == 1
-    assert await poll(Errors(sentry, State(path), clock)) == []
+    assert len(await poll(Errors((sentry,), State(path), clock, no_build))) == 1
+    assert await poll(Errors((sentry,), State(path), clock, no_build)) == []
+
+
+def app_error(clock, *builds, returned=None):
+    """The app's project, with one event from another Player for each app build."""
+    found = FakeSentry(clock)
+    at = clock.now - timedelta(minutes=1)
+    issue = Issue("9", "StateError", "program_tab.dart", at, returned is not None, app=True)
+    events = [Event(at, str(n), build) for n, build in enumerate(builds)]
+    found.found["9"] = (issue, events, Details("mayos-mobile@0.1.0+16", returned))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("builds", "said"),
+    [
+        ((16, 16), True),
+        ((16, 17), True),
+        ((None, None), True),
+        ((15, 15), False),
+        ((15, 16), False),
+    ],
+)
+async def test_an_app_error_counts_only_in_the_newest_app(sentry, clock, tmp_path, builds, said):
+    async def newest():
+        return 16
+
+    both = (sentry, app_error(clock, *builds))
+    texts = await poll(Errors(both, State(tmp_path / "f.db"), clock, newest))
+    assert bool(texts) == said
+    if said:
+        assert texts[0].startswith("App error") and "`0.1.0+16`" in texts[0]
+
+
+async def test_a_return_only_in_an_old_app_is_not_said(clock, tmp_path):
+    async def newest():
+        return 16
+
+    state = State(tmp_path / "f.db")
+    await poll(Errors((), state, clock, newest))
+    clock.wait(minutes=5)
+    old = app_error(clock, 15, returned=clock.now)
+    assert await poll(Errors((old,), state, clock, newest)) == []
+    new = app_error(clock, 16, returned=clock.now)
+    assert "App error came back" in (await poll(Errors((new,), state, clock, newest)))[0]
+
+
+async def test_app_errors_are_said_when_the_newest_build_is_unknown(clock, tmp_path):
+    errors = Errors((app_error(clock, 15, 15),), State(tmp_path / "f.db"), clock, no_build)
+    assert len(await poll(errors)) == 1

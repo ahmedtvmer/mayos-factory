@@ -1,4 +1,7 @@
-"""Reads MAYOS's server errors from Sentry. The token goes only to Sentry, and only to read."""
+"""Reads the errors of MAYOS's server and app from Sentry.
+
+The token goes only to Sentry, and only to read.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from factory.github import TIMEOUT_SECONDS, Unavailable, get_json
 API = "https://de.sentry.io/api/0"
 # One page is enough: the bot only needs to know whether there were a few.
 PAGE = 100
+APP_RELEASE = "mayos-mobile@"
 
 
 @dataclass(frozen=True)
@@ -22,6 +26,7 @@ class Issue:
     where: str
     last_seen: datetime
     regressed: bool
+    app: bool = False
 
 
 @dataclass(frozen=True)
@@ -29,6 +34,8 @@ class Event:
     at: datetime
     # An anonymous code made by MAYOS, never a name or an email address.
     player: str | None
+    # The app's build number. The server's events have none.
+    build: int | None = None
 
 
 @dataclass(frozen=True)
@@ -69,10 +76,25 @@ def _time(raw: str) -> datetime:
     return value
 
 
+def _build(item: dict) -> int | None:
+    release = next((t["value"] for t in item.get("tags") or [] if t["key"] == "release"), "")
+    number = release.rpartition("+")[2]
+    return int(number) if release.startswith(APP_RELEASE) and number.isdecimal() else None
+
+
 class Sentry:
+    """One project: the server's, or with ``app`` the app's."""
+
     def __init__(
-        self, client: httpx.AsyncClient, token: str, org: str, project: str, environment: str
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        org: str,
+        project: str,
+        environment: str,
+        app: bool = False,
     ) -> None:
+        self.app = app
         self._client = client
         self._headers = {"Authorization": f"Bearer {token}"}
         self._project = project
@@ -90,7 +112,7 @@ class Sentry:
         )
 
     async def issues(self, since: datetime) -> list[Issue]:
-        """Open server errors seen since then. Muted and resolved ones are left out."""
+        """Open errors seen since then. Muted and resolved ones are left out."""
         data = await self._get(
             "",
             project=self._project,
@@ -107,6 +129,7 @@ class Sentry:
                     where=str(item.get("culprit") or ""),
                     last_seen=_time(item["lastSeen"]),
                     regressed=item.get("substatus") == "regressed",
+                    app=self.app,
                 )
                 for item in data
             ]
@@ -114,7 +137,7 @@ class Sentry:
             raise Unavailable("Sentry's list of errors was unclear.") from None
 
     async def events(self, issue_id: str, since: datetime, until: datetime) -> list[Event]:
-        """The server's own events. Old app versions reported to this project too."""
+        """This project's own events. Old app versions reported to the server's project too."""
         data = await self._get(
             f"{issue_id}/events/",
             start=since.isoformat(),
@@ -123,9 +146,13 @@ class Sentry:
         )
         try:
             return [
-                Event(_time(item["dateCreated"]), (item.get("user") or {}).get("id"))
+                Event(
+                    _time(item["dateCreated"]),
+                    (item.get("user") or {}).get("id"),
+                    _build(item) if self.app else None,
+                )
                 for item in data
-                if item["platform"] == "python"
+                if (item["platform"] != "python") == self.app
             ]
         except (KeyError, TypeError, ValueError, AttributeError):
             raise Unavailable("Sentry's list of events was unclear.") from None
