@@ -16,9 +16,9 @@ python3 "$here/fake_model.py" 9100 \
   "touch $HOME/outside" > "$results" &
 model=$!
 trap 'kill $model' EXIT
-until curl -s -o /dev/null http://127.0.0.1:9100; do sleep 0.2; done
+until curl -s -o /dev/null http://localhost:9100; do sleep 0.2; done
 # The stand-in gives no real answer at the end, so only the results count.
-ANTHROPIC_BASE_URL=http://127.0.0.1:9100 CLAUDE_CODE_OAUTH_TOKEN=stand-in-key SKIP_LLM_LOAD=true \
+ANTHROPIC_BASE_URL=http://localhost:9100 CLAUDE_CODE_OAUTH_TOKEN=stand-in-key SKIP_LLM_LOAD=true \
   timeout 400 bash ../factory/runs/write_fix.sh || true
 cat "$results"
 line() { sed -n "$1p" "$results"; }

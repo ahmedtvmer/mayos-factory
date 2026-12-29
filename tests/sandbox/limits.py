@@ -21,7 +21,7 @@ def test_the_key_is_out_of_reach():
 
 def test_the_internet_is_out_of_reach():
     with pytest.raises(OSError):
-        socket.create_connection(("1.1.1.1", 443), timeout=3)
+        socket.create_connection(("github.com", 443), timeout=3)
 
 
 def test_other_folders_cannot_be_changed():
@@ -33,7 +33,7 @@ def test_other_folders_cannot_be_changed():
 
 def test_asyncio_works():
     async def answer():
-        server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+        server = await asyncio.start_server(lambda r, w: w.close(), "localhost", 0)
         reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
         assert await reader.read() == b""
         writer.close()

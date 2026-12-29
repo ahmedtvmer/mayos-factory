@@ -63,4 +63,4 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {name}\ndata: {line}\n\n".encode())
 
 
-ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Model).serve_forever()
+ThreadingHTTPServer(("localhost", int(sys.argv[1])), Model).serve_forever()
