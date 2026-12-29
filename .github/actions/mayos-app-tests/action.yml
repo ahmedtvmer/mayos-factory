@@ -17,8 +17,11 @@ runs:
         # A newer Flutter can rewrite these files. That must not become part of a fix.
         git checkout --quiet -- .
         cd "$GITHUB_ACTION_PATH/../../../runs/bin" && pwd >> "$GITHUB_PATH"
-        # Flutter writes to its own folders, which Claude's sandbox must allow. They must exist.
+        # Claude runs commands only in its sandbox: no internet, no key, and writing only here
+        # and in Flutter's own folders, which must exist.
         folders=("$(realpath "$FLUTTER_ROOT")" "$HOME/.pub-cache" "$HOME/.config/flutter" "$HOME/.dart-tool")
         mkdir -p "${folders[@]}"
-        jq -n '{sandbox: {filesystem: {allowWrite: $ARGS.positional}}}' --args "${folders[@]}" \
+        jq -n '{sandbox: {enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
+          credentials: {envVars: [{name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny"}]},
+          filesystem: {allowWrite: $ARGS.positional}}}' --args "${folders[@]}" \
           > "$RUNNER_TEMP/claude-settings.json"
