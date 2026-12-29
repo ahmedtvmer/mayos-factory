@@ -26,10 +26,11 @@ class Settings:
     repo: str
     health_url: str
     poll_seconds: int
-    # Without a token the bot runs, but sees no server errors.
+    # Without a token the bot runs, but sees no errors.
     sentry_token: str | None = field(repr=False)
     sentry_org: str
     sentry_project: str
+    sentry_app_project: str
     sentry_environment: str
     # Without the App the bot still reports problems, but writes no drafts.
     app_id: str | None
@@ -99,6 +100,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         sentry_token=optional("SENTRY_READ_TOKEN", "") or None,
         sentry_org=optional("FACTORY_SENTRY_ORG", "mayos"),
         sentry_project=optional("FACTORY_SENTRY_PROJECT", "mayos-api"),
+        sentry_app_project=optional("FACTORY_SENTRY_APP_PROJECT", "mayos-app"),
         sentry_environment=optional("FACTORY_SENTRY_ENVIRONMENT", "production"),
         app_id=optional("FACTORY_APP_ID", "") or None,
         app_key=_app_key(env),

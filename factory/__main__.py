@@ -21,7 +21,7 @@ from factory.errors import Errors
 from factory.fixes import Fixes
 from factory.github import GitHub
 from factory.github_app import GitHubApp
-from factory.production import production_commit
+from factory.production import app_build, production_commit
 from factory.sentry import Muter, Sentry, issue_link
 from factory.state import State
 from factory.watch import Watch
@@ -33,16 +33,28 @@ def now() -> datetime:
 
 def _errors(client: httpx.AsyncClient, settings: Settings, state: State) -> Errors | None:
     if settings.sentry_token is None:
-        logging.getLogger("factory").warning("SENTRY_READ_TOKEN is not set: no server errors.")
+        logging.getLogger("factory").warning("SENTRY_READ_TOKEN is not set: no errors from Sentry.")
         return None
-    sentry = Sentry(
-        client,
-        settings.sentry_token,
-        settings.sentry_org,
-        settings.sentry_project,
-        settings.sentry_environment,
+    server, app = (
+        Sentry(
+            client,
+            settings.sentry_token,
+            settings.sentry_org,
+            project,
+            settings.sentry_environment,
+            app=app,
+        )
+        for project, app in (
+            (settings.sentry_project, False),
+            (settings.sentry_app_project, True),
+        )
     )
-    return Errors(sentry, state, now)
+
+    async def newest_build() -> int:
+        commit = await production_commit(client, settings.health_url)
+        return await app_build(client, settings.repo, commit)
+
+    return Errors((server, app), state, now, newest_build)
 
 
 def _drafts(

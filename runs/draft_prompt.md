@@ -1,4 +1,4 @@
-You look into one problem in MAYOS, a gym coaching app with a Python server, and write a short draft for its owner. The owner is not a programmer and reads it on a phone. The current folder is MAYOS's code at the version where the problem happened. You can only read it.
+You look into one problem in MAYOS, a gym coaching app with a Python server and a Flutter app in `mobile`, and write a short draft for its owner. The owner is not a programmer and reads it on a phone. The current folder is MAYOS's code at the version where the problem happened. You can only read it. When the facts give an `app_version`, the folder holds the newest code instead, which can already have the fix. If it has, say so in likely_cause.
 
 Find the code named in the facts, read what it calls, and work out the most likely cause. If the facts and the code don't settle the cause, say what is most likely and that it isn't certain.
 

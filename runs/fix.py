@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -35,9 +36,11 @@ FORBIDDEN = (
     "docs/agents/",
     "data/",
     "database/schema/",
-    # The factory can't run the app's tests.
-    "mobile/",
 )
+# All a fix may touch in the app. Packages, settings and shared test helpers stay as they are.
+_APP_CODE = re.compile(r"mobile/lib/(?:\w+/)*\w+\.dart")
+_APP_TEST = re.compile(r"mobile/test/(?:\w+/)*\w+_test\.dart")
+_SERVER_TEST = re.compile(r"tests/(?:[\w-]+/)*test_\w+\.py")
 FORBIDDEN_FILES = {
     "AGENTS.md",
     "CLAUDE.md",
@@ -71,19 +74,27 @@ def refusal(changes: list[tuple[str, str]], size: int) -> str | None:
     for mode, path in changes:
         plain_path = path.lower()
         blocked = plain_path in {name.lower() for name in FORBIDDEN_FILES}
+        if in_app(plain_path):
+            blocked = not (_APP_CODE.fullmatch(path) or _APP_TEST.fullmatch(path))
         if blocked or plain_path.startswith(FORBIDDEN) or plain_path.endswith("/conftest.py"):
             return "The fix needs a file the factory may not touch"
         if mode not in _ORDINARY:
             return "The fix holds something other than ordinary files"
-    if not tests_in(paths):
+    tests = tests_in(paths)
+    code = [path for path in paths if path not in tests]
+    if not tests or not {in_app(path) for path in code} <= {in_app(path) for path in tests}:
         return "The fix has no test"
-    if len(tests_in(paths)) == len(paths):
+    if not code:
         return "The fix changes only tests"
     return None
 
 
+def in_app(path: str) -> bool:
+    return path.lower().startswith("mobile/")
+
+
 def tests_in(paths: list[str]) -> list[str]:
-    return [path for path in paths if re.fullmatch(r"tests/(?:[\w-]+/)*test_\w+\.py", path)]
+    return [path for path in paths if _SERVER_TEST.fullmatch(path) or _APP_TEST.fullmatch(path)]
 
 
 def staged(repo: Path) -> list[tuple[str, str]]:
@@ -133,8 +144,13 @@ def _block(name: str, content: object) -> str:
     return f"\n<{name}>\n{text}\n</{name}>\n"
 
 
-def pytest_passes(repo: Path, tests: list[str]) -> bool:
+def tests_pass(repo: Path, tests: list[str], app: bool) -> bool:
+    """One side's tests: the app's or the server's."""
     command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests]
+    if app:
+        command = [str(Path(__file__).with_name("bin") / "app-test"), *tests]
+        # Flutter keeps compiled code here.
+        shutil.rmtree(repo / "mobile/build", ignore_errors=True)
     # A kept compiled copy could stand in for the code that was just put back.
     env = {**os.environ, "SKIP_LLM_LOAD": "true", "PYTHONDONTWRITEBYTECODE": "1"}
     try:
@@ -150,11 +166,12 @@ def proof(repo: Path) -> list[str]:
     """The fix's own tests must pass with it and fail without it."""
     paths = [path for _, path in staged(repo)]
     tests = tests_in(paths)
-    if not pytest_passes(repo, tests):
-        return ["P1: The change's own tests do not pass."]
     code = [path for path in paths if path not in tests]
+    sides = {app: [test for test in tests if in_app(test) == app] for app in map(in_app, tests)}
+    if not all(tests_pass(repo, own, app) for app, own in sides.items()):
+        return ["P1: The change's own tests do not pass."]
     git("restore", "--source=HEAD", "--staged", "--worktree", "--", *code, cwd=repo)
-    if pytest_passes(repo, tests):
+    if any(tests_pass(repo, sides[app], app) for app in {in_app(path) for path in code}):
         return ["P1: The new test also passes without the fix, so it does not show the problem."]
     return []
 

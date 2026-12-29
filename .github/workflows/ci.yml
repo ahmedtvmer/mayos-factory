@@ -39,3 +39,32 @@ jobs:
           docker build -q -t factory .
           out="$(docker run --rm --read-only --user 1234:1234 factory 2>&1)" && exit 1
           echo "$out" | grep -q "DISCORD_BOT_TOKEN is not set"
+
+  # A fix run would find out only after Claude's work that Flutter can't start in its sandbox.
+  app-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ahmedtvmer/MAYOS
+          ref: master
+          path: mayos
+          persist-credentials: false
+      - uses: ./.github/actions/mayos-app-tests
+      - uses: ./.github/actions/claude-sandbox
+      - name: An app test runs with only the folders Claude's sandbox may write
+        working-directory: mayos
+        run: |
+          binds=(--bind "$PWD" "$PWD" --bind /tmp /tmp)
+          while read -r folder; do binds+=(--bind "$folder" "$folder"); done \
+            < <(jq -r '.sandbox.filesystem.allowWrite[]' "$RUNNER_TEMP/claude-settings.json")
+          inside() {
+            bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net "${binds[@]}" "$@"
+          }
+          test=mobile/test/deload_decision_test.dart
+          inside app-test "$test"
+          test -z "$(git status --porcelain)"
+          echo "void main() => throw StateError('x');" > mobile/test/broken_test.dart
+          if inside app-test mobile/test/broken_test.dart; then echo "A broken test passed."; exit 1; fi

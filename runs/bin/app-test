@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Runs the named tests of MAYOS's app, from anywhere in MAYOS and without the internet.
+set -euo pipefail
+[ $# -gt 0 ] || { echo "Name the test files."; exit 2; }
+cd "$(git rev-parse --show-toplevel)/mobile"
+exec flutter test --no-pub --reporter expanded "${@#mobile/}"

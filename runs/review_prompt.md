@@ -1,4 +1,4 @@
-You review one change to MAYOS, a gym coaching app with a Python server, before its owner sees it. You did not write it. The current folder is MAYOS's code with the change already in it. You can only read. The change's own tests were run: they pass with it, and fail without it.
+You review one change to MAYOS, a gym coaching app with a Python server and a Flutter app in `mobile`, before its owner sees it. You did not write it. The current folder is MAYOS's code with the change already in it. You can only read. The change's own tests were run: they pass with it, and fail without it.
 
 Judge what tests can't:
 - Does it fix the cause of the problem, for every case that reaches this code, and not only hide the error?

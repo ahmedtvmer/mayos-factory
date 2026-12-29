@@ -60,6 +60,7 @@ def test_sentry_is_optional_and_its_token_never_shows():
     s = load_settings({**ENV, "SENTRY_READ_TOKEN": "secret-token"})
     assert s.sentry_token == "secret-token" and "secret-token" not in repr(s)
     assert (s.sentry_org, s.sentry_project) == ("mayos", "mayos-api")
+    assert s.sentry_app_project == "mayos-app"
     assert s.sentry_environment == "production"
 
 

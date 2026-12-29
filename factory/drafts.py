@@ -86,7 +86,7 @@ class Drafts:
         """Only for a kind the owner switched to auto. The fix still needs their merge."""
         if not self._record.auto(signal):
             return []
-        kind = "A server error" if kind_of(signal) == "error" else "A failed test"
+        kind = "An error" if kind_of(signal) == "error" else "A failed test"
         # The bot can't read the posted draft. The run reads the same facts itself.
         reply = await self.approve(signal, f"{kind} found by the factory\nThe draft is in Discord.")
         return [messages.approved_alone(reply.text)]

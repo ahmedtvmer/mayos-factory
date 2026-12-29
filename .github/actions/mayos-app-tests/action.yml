@@ -1,0 +1,24 @@
+# The same Flutter MAYOS's own app tests use, for the copy in ./mayos.
+name: Prepare MAYOS's app tests
+description: Installs Flutter and the app's packages, and adds the command app-test
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        cache: true
+    - name: Install the app's packages
+      shell: bash
+      working-directory: mayos/mobile
+      run: |
+        flutter --disable-analytics > /dev/null
+        flutter pub get > /dev/null
+        # A newer Flutter can rewrite these files. That must not become part of a fix.
+        git checkout --quiet -- .
+        cd "$GITHUB_ACTION_PATH/../../../runs/bin" && pwd >> "$GITHUB_PATH"
+        # Flutter writes to its own folders, which Claude's sandbox must allow. They must exist.
+        folders=("$(realpath "$FLUTTER_ROOT")" "$HOME/.pub-cache" "$HOME/.config/flutter" "$HOME/.dart-tool")
+        mkdir -p "${folders[@]}"
+        jq -n '{sandbox: {filesystem: {allowWrite: $ARGS.positional}}}' --args "${folders[@]}" \
+          > "$RUNNER_TEMP/claude-settings.json"

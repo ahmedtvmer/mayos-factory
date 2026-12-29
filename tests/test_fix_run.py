@@ -34,13 +34,36 @@ def test_an_ordinary_fix_with_a_test_is_allowed():
         "data/food.csv",
         "database/schema/1.sql",
         "database/migration_manager.py",
-        "mobile/lib/main.dart",
+        "mobile/pubspec.yaml",
+        "mobile/pubspec.lock",
+        "mobile/android/app/build.gradle",
+        "mobile/lib/../pubspec.yaml",
+        "Mobile/lib/a.dart",
+        "mobile/lib/notes.txt",
+        "mobile/test/flutter_test_config.dart",
+        "mobile/test/support/fake_clock.dart",
+        "mobile/packages/a/lib/a.dart",
+        "mobile/tool/a.dart",
         "tests/conftest.py",
         "tests/unit/conftest.py",
     ],
 )
 def test_forbidden_files_stop_the_fix(path):
     assert "may not touch" in fix.refusal([*GOOD, ("100644", path)], 100)
+
+
+APP = ("100644", "mobile/lib/src/tab.dart")
+APP_TEST = ("100644", "mobile/test/player/tab_test.dart")
+
+
+def test_an_app_fix_with_an_app_test_is_allowed():
+    assert fix.refusal([APP, APP_TEST], 100) is None
+    assert fix.refusal([APP, APP_TEST, *GOOD], 100) is None
+
+
+@pytest.mark.parametrize("changes", [[APP, GOOD[1]], [GOOD[0], APP_TEST], [APP, *GOOD]])
+def test_each_side_needs_a_test_of_its_own(changes):
+    assert "no test" in fix.refusal(changes, 100)
 
 
 @pytest.mark.parametrize("mode", ["120000", "160000"])
@@ -96,6 +119,32 @@ def test_a_fix_is_proven_by_a_test_that_fails_without_it(repo, code, test, findi
     change(repo, code, test)
     found = fix.proof(repo)
     assert (found == []) if finding is None else (finding in found[0])
+
+
+@pytest.mark.parametrize(
+    ("needs_app", "needs_server", "finding"),
+    [(True, True, None), (False, True, "without the fix"), (True, False, "without the fix")],
+)
+def test_the_app_and_the_server_are_each_proven(
+    repo, monkeypatch, needs_app, needs_server, finding
+):
+    """``needs_app``: the app's test fails without the app's change."""
+    code = {True: "mobile/lib/a.dart", False: "service/a.py"}
+    for path in (*code.values(), "mobile/test/a_test.dart", "tests/test_a.py"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("x")
+    fix.git("add", "--all", cwd=repo)
+    needs = {True: needs_app, False: needs_server}
+    asked = []
+
+    def passes(folder, tests, app):
+        asked.append((app, tests))
+        return (folder / code[app]).exists() or not needs[app]
+
+    monkeypatch.setattr(fix, "tests_pass", passes)
+    found = fix.proof(repo)
+    assert (found == []) if finding is None else (finding in found[0])
+    assert (True, ["mobile/test/a_test.dart"]) in asked and (False, ["tests/test_a.py"]) in asked
 
 
 def test_a_fix_travels_as_a_patch_and_is_checked_again(repo, tmp_path):
@@ -171,7 +220,8 @@ def test_the_job_that_runs_the_new_code_holds_no_secret():
 def test_claude_writes_with_tests_only_and_reviews_without_commands():
     jobs = load("fix_round.yml")
     [write] = [s for s in jobs["write"]["steps"] if s.get("name") == "Claude writes the fix"]
-    assert "Bash(python -m pytest:*)" in write["run"] and "dontAsk" in write["run"]
+    assert '"Read,Grep,Glob,Edit,Write,Bash(python -m pytest:*),Bash(app-test:*)"' in write["run"]
+    assert "dontAsk" in write["run"]
     assert write["env"]["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
     # Without its sandbox, Claude can't run a single test.
     steps = jobs["write"]["steps"]

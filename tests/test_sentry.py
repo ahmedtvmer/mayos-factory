@@ -20,7 +20,7 @@ ISSUE = {
 SEEN = datetime(2026, 12, 27, 11, 59, tzinfo=UTC)
 
 
-def sentry(reply, asked=None) -> Sentry:
+def sentry(reply, asked=None, app=False) -> Sentry:
     def answer(request: httpx.Request) -> httpx.Response:
         if asked is not None:
             asked.append(request)
@@ -29,7 +29,7 @@ def sentry(reply, asked=None) -> Sentry:
         return httpx.Response(200, json=reply)
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
-    return Sentry(client, "secret-token", "org", "api", "production")
+    return Sentry(client, "secret-token", "org", "api", "production", app)
 
 
 async def test_open_server_errors_are_read():
@@ -60,6 +60,27 @@ async def test_events_keep_only_the_time_and_the_anonymous_player():
 async def test_events_of_old_app_versions_are_left_out():
     event = {"dateCreated": "2026-12-27T11:59:00Z", "platform": "other", "user": None}
     assert await sentry([event]).events("41", NOW - timedelta(hours=1), NOW) == []
+
+
+async def test_the_apps_events_bring_their_build():
+    event = {"dateCreated": "2026-12-27T11:59:00Z", "platform": "other", "user": None}
+
+    def tagged(release):
+        return {
+            **event,
+            "tags": [{"key": "dist", "value": "1"}, {"key": "release", "value": release}],
+        }
+
+    answer = [
+        tagged("mayos-mobile@0.1.0+16"),
+        tagged("unknown"),
+        event,
+        {**event, "platform": "python"},
+    ]
+    events = await sentry(answer, app=True).events("41", NOW - timedelta(hours=1), NOW)
+    assert [e.build for e in events] == [16, None, None]
+    [issue] = await sentry([ISSUE], app=True).issues(NOW)
+    assert issue.app
 
 
 async def test_details_give_the_version_and_the_newest_return():

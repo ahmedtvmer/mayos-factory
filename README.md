@@ -3,7 +3,7 @@
 A small Discord bot that watches [MAYOS](https://github.com/ahmedtvmer/MAYOS) and asks its owner before anything ships.
 
 - In **#factory** it says when MAYOS's `master` breaks, with the first failing test, and when it is fixed.
-- There it also says when a server error repeats (3 times, or 2 Players, within an hour) or comes back after a fix. Each error is said once.
+- There it also says when a server or app error repeats (3 times, or 2 Players, within an hour) or comes back after a fix. Each error is said once. App errors that only come from versions older than production's are left out.
 - In **#deploys** it says when a tested version is ready, with a **Deploy** button. Deploy asks once more, checks everything again, and then posts the result.
 
 It never deploys by itself. It obeys one Discord account, accepts no incoming connections, and cannot read MAYOS's data. Its Sentry token can only read errors, which MAYOS has already cleaned of personal details.
@@ -25,7 +25,7 @@ A version has no button when the server can't finish it alone: the app, the webs
 2. Name it, and under **Permissions** set only **Issue & Event** to **Read**. Leave everything else at **No Access**.
 3. Save, then create a token. Keep it for the server's `.env` file. Never paste it in a chat.
 
-Without the token the bot still runs, but it can't see server errors.
+Without the token the bot still runs, but it can't see errors.
 
 ## Set up drafts, once
 
@@ -57,7 +57,7 @@ This needs two more secrets in MAYOS's `factory` environment: `FACTORY_APP_ID` a
 
 Every morning the bot says in **#factory** what it did since the last summary and how many drafts and fixes are left today. `/status` says the same at any time. Set `FACTORY_CLAUDE_KEY_ENDS` in the server's `.env` file, and the summary warns two weeks before Claude's key ends. After each summary the bot keeps a second copy of its own small database beside the first.
 
-For server errors and for failed tests it counts the approved fixes in a row that were merged unchanged and held. A fix that stopped, was changed, was closed without merging, was reverted, or whose problem came back sets the count to 0. A run in which Claude found nothing to fix doesn't count.
+For errors (server and app together) and for failed tests it counts the approved fixes in a row that were merged unchanged and held. A fix that stopped, was changed, was closed without merging, was reverted, or whose problem came back sets the count to 0. A run in which Claude found nothing to fix doesn't count.
 
 From 10 in a row the owner can switch a kind on with `/auto`. Its fixes then start without **Approve**. Nothing switches this on by itself, and the first fix that doesn't hold switches it off. Merging and deploying always stay with the owner.
 
