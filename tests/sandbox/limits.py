@@ -33,8 +33,9 @@ def test_other_folders_cannot_be_changed():
 
 def test_asyncio_works():
     async def answer():
-        server = await asyncio.start_server(lambda r, w: w.close(), "localhost", 0)
-        reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
+        server = await asyncio.start_server(lambda r, w: w.close(), "localhost", 0, family=socket.AF_INET)
+        port = server.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("localhost", port)
         assert await reader.read() == b""
         writer.close()
         server.close()

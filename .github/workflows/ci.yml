@@ -44,6 +44,11 @@ jobs:
   claude-sandbox:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # One machine can pass by luck.
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
