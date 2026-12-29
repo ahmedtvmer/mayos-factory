@@ -118,5 +118,6 @@ class GitHub:
     async def ledger_version(self, commit: str) -> int | None:
         """The number of the database's structure in this version. None when it isn't there."""
         text = await get_file(self._client, self._repo, commit, "database/migration_manager.py")
-        found = re.search(r"^CURRENT_LEDGER_SCHEMA_VERSION\b[^=\n]*= *(\d+)\s*$", text, re.MULTILINE)
+        line = r"^CURRENT_LEDGER_SCHEMA_VERSION\b[^=\n]*= *(\d+)\s*$"
+        found = re.search(line, text, re.MULTILINE)
         return int(found[1]) if found else None

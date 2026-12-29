@@ -58,7 +58,7 @@ async def test_only_a_new_database_version_holds_the_button_back(
     watch, github, before, after, offered
 ):
     github.files = ["database/migration_manager.py"]
-    github.ledger = {PROD: before, OLD: after}
+    github.ledger = {PROD[:12]: before, OLD: after}
     [message] = await poll(watch)
     assert (message.deploy_sha == OLD) == offered
     assert ("database" in message.text) != offered
