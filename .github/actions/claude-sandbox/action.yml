@@ -8,7 +8,14 @@ runs:
       shell: bash
       run: |
         sudo apt-get install -y -q bubblewrap socat > /dev/null
-        # Ubuntu lets only named programs make a sandbox. This names bubblewrap.
+        # Ubuntu lets only named programs make a sandbox. Its own rule for bubblewrap forbids the
+        # second step Claude's sandbox takes inside, and has the same name as this one: with both,
+        # chance decides which one counts.
+        theirs=/etc/apparmor.d/bwrap-userns-restrict
+        if [ -e "$theirs" ]; then
+          sudo apparmor_parser --remove "$theirs"
+          sudo mv "$theirs" "$RUNNER_TEMP/"
+        fi
         sudo tee /etc/apparmor.d/bwrap > /dev/null <<'PROFILE'
         abi <abi/4.0>,
         include <tunables/global>
@@ -18,10 +25,10 @@ runs:
           include if exists <local/bwrap>
         }
         PROFILE
-        sudo systemctl reload apparmor
+        sudo apparmor_parser --replace /etc/apparmor.d/bwrap
         command -v socat > /dev/null
         inside() { bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net "$@"; }
-        inside true
+        inside unshare --user --map-root-user true
         if inside curl -s -m 5 https://github.com > /dev/null; then
           echo "The sandbox did not block the network."; exit 1
         fi
